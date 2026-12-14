@@ -9,7 +9,7 @@ set as the mpv script.
 | Approach | Cache + download | Auto-skip | Menu entry | OSD text | Hotkey | Seekbar segments | Skip button |
 |---|---|---|---|---|---|---|---|
 | `jumpskipd` + HTTP interface | yes | yes | no | no | no | no | no |
-| Lua extension | yes (blocking) | no | yes | yes | no | no | no |
+| Lua extension | yes (blocking) | no | yes | yes | no | dialog bar | no |
 | Native C module / patch | yes | yes | yes | yes | yes | yes (patch) | yes (patch) |
 
 Reasons:
@@ -68,6 +68,11 @@ The shipped extension (`vlc/lua/extensions/jumpskip.lua`) implements that
 subset: "Aktuelle Datei laden", "Alle Intros laden", manual "Intro
 überspringen", OSD segment display, cache stats/clear and segment reporting
 with a start/end capture and a dry-run button.
+
+It also draws a colored segment bar inside its own dialog (HTML table with one
+cell per percent of the runtime, color per segment kind, white playhead). That
+is the closest VLC allows without patching Qt: the real seekbar belongs to the
+interface module and cannot be decorated by extensions.
 
 ## Option C: native module or patch
 

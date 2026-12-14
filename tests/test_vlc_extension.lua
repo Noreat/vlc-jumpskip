@@ -55,6 +55,7 @@ local dialog = {
     set_title = function() end,
     del_widget = function() end,
     add_label = function(_, text) return make_widget("label:" .. tostring(text)) end,
+    add_html = function(_, text) return make_widget("html:" .. tostring(text)) end,
     add_button = function(_, text, callback)
         buttons[text] = callback
         return make_widget("button:" .. text)
@@ -143,8 +144,26 @@ assert_true(labels["label:Bereit"]:find("Show.S01E02.mkv"), "current item not de
 
 buttons["Aktuelle Datei laden"]()
 assert_true(#commands >= 1, "fetch was not called")
-assert_true(commands[#commands]:find("fetch 'file:///media/Show.S01E02.mkv'", 1, true),
-    "unexpected fetch command: " .. tostring(commands[#commands]))
+local fetch_command
+local show_command
+for _, command in ipairs(commands) do
+    if command:find("fetch 'file:///media/Show.S01E02.mkv'", 1, true) then
+        fetch_command = command
+    end
+    if command:find("show --json 'file:///media/Show.S01E02.mkv'", 1, true) then
+        show_command = command
+    end
+end
+assert_true(fetch_command, "fetch command missing: " .. tostring(commands[#commands]))
+assert_true(show_command, "timeline refresh did not query the cache")
+
+local timeline_html
+for key, value in pairs(labels) do
+    if type(key) == "string" and key:find("^html:") and value:find("bgcolor", 1, true) then
+        timeline_html = value
+    end
+end
+assert_true(timeline_html, "timeline html was not rendered")
 
 buttons["Alle Intros laden"]()
 local playlist_command = commands[#commands]

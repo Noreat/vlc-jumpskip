@@ -187,6 +187,18 @@ limits the attempt to one provider; `409` from a provider counts as success
 ("already submitted"). The VLC extension exposes the same feature with
 "Start = jetzt", "Ende = jetzt", "Prüfen" and "Melden".
 
+### Colored segment timeline
+
+VLC has no API to paint on its own seekbar, so `jumpskipctl` cannot color the
+real timeline. The extension renders an equivalent **segment bar inside the
+JumpSkip panel**: intro, recap, outro, preview and post-credits get distinct
+colors, the current position is shown as a white cell, and a legend maps the
+colors. Use "Zeitleiste aktualisieren" after seeking; "Segmente anzeigen" and
+"Intro überspringen" refresh it as well.
+
+Coloring VLC's actual seekbar would require patching VLC's Qt interface; see
+`docs/VLC-INTEGRATION.md`.
+
 ### VLC extension
 
 ```sh

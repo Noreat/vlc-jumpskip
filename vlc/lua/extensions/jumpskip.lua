@@ -35,6 +35,7 @@ local state = {
     output = nil,
     binary_input = nil,
     binary = "jumpskipctl",
+    timeline = nil,
     report_type = nil,
     report_range = nil,
     report_start = nil,
@@ -230,6 +231,76 @@ local function parse_segments(json)
     return segments
 end
 
+local TIMELINE_COLORS = {
+    intro = "#E0A030",
+    recap = "#4A80D0",
+    outro = "#D05050",
+    preview = "#50A050",
+    post_credits = "#8050B0",
+}
+
+local function build_timeline_html(segments, duration, position)
+    if not duration or duration <= 0 then
+        return "<p>Dauer unbekannt</p>"
+    end
+    local cells = 60
+    local marks = {}
+    for _, segment in ipairs(segments or {}) do
+        local from = math.max(0, math.floor(segment.start / duration * cells))
+        local to = math.min(cells - 1, math.floor(segment["end"] / duration * cells))
+        for index = from, to do
+            marks[index] = segment.kind
+        end
+    end
+    local playhead = math.min(cells - 1,
+        math.max(0, math.floor((position or 0) / duration * cells)))
+    local parts = {'<table cellspacing="1" cellpadding="0" width="100%"><tr>'}
+    for index = 0, cells - 1 do
+        local color = marks[index] and TIMELINE_COLORS[marks[index]] or "#3A3A3A"
+        if index == playhead then
+            color = "#FFFFFF"
+        end
+        parts[#parts + 1] = string.format('<td bgcolor="%s" height="14">&nbsp;</td>', color)
+    end
+    parts[#parts + 1] = '</tr></table>'
+    parts[#parts + 1] =
+        '<p><font color="#E0A030">Intro</font>  <font color="#4A80D0">Recap</font>  ' ..
+        '<font color="#D05050">Outro</font>  <font color="#50A050">Preview</font>  ' ..
+        '<font color="#8050B0">Post-Credits</font>  <font color="#FFFFFF">Position</font></p>'
+    return table.concat(parts)
+end
+
+local function set_timeline_html(html)
+    if not state.timeline then
+        return
+    end
+    local ok = pcall(function() state.timeline:set_text(html) end)
+    if not ok then
+        vlc.msg.warn("jumpskip: timeline widget does not support set_text")
+    end
+end
+
+local function update_timeline(segments, position)
+    set_timeline_html(build_timeline_html(segments, current_duration(), position))
+end
+
+local function refresh_timeline()
+    local uri = current_uri()
+    if not uri then
+        set_timeline_html("<p>Keine Datei geladen</p>")
+        return
+    end
+    local output, ok = run("show --json " .. quote(uri))
+    if not ok then
+        set_timeline_html("<p>Nicht im Cache – bitte zuerst laden</p>")
+        set_status("Zeitleiste: nicht im Cache")
+        return
+    end
+    local segments = parse_segments(output)
+    update_timeline(segments, get_time_us() / 1000000)
+    set_status(string.format("Zeitleiste: %d Segment(e)", #segments))
+end
+
 local function load_current()
     local uri = current_uri()
     if not uri then
@@ -243,6 +314,7 @@ local function load_current()
     set_output(output)
     set_status(ok and "Segmente geladen" or "Fehler beim Laden (siehe Ausgabe)")
     state.dlg:update()
+    if ok then refresh_timeline() end
 end
 
 local function collect_playlist(node, out, depth)
@@ -345,6 +417,7 @@ local function show_segments()
             marker, segment.kind, segment.start, segment["end"])
     end
     local text = #parts > 0 and table.concat(parts, "   ") or "Keine Segmente im Cache"
+    update_timeline(segments, position)
     osd(text)
     set_output(text)
     set_status("Segmente angezeigt")
@@ -363,8 +436,9 @@ local function skip_current()
         return
     end
     local position = get_time_us() / 1000000
+    local segments = parse_segments(output)
     local best = nil
-    for _, segment in ipairs(parse_segments(output)) do
+    for _, segment in ipairs(segments) do
         if position >= segment.start - 1.0 and position < segment["end"] then
             best = segment
         end
@@ -374,6 +448,7 @@ local function skip_current()
         return
     end
     seek_us(math.floor(best["end"] * 1000000))
+    update_timeline(segments, best["end"])
     osd(string.format("%s übersprungen (%.0f → %.0f)", best.kind, position, best["end"]))
     set_status(string.format("%s übersprungen", best.kind))
 end
@@ -467,7 +542,7 @@ end
 function descriptor()
     return {
         title = "JumpSkip",
-        version = "0.3.0",
+        version = "0.4.0",
         author = "Noreat",
         url = "https://github.com/Noreat/vlc-jumpskip",
         shortdesc = "Intro/Outro-Segmente aus dem Offline-Cache",
@@ -508,8 +583,10 @@ function activate()
     state.dlg:add_label("jumpskipctl:", 1, 8, 1, 1)
     state.binary_input = state.dlg:add_text_input(state.binary, 2, 8, 2, 1)
     state.dlg:add_button("Pfad speichern", save_binary_path, 4, 8, 1, 1)
-    state.dlg:add_label("Ausgabe:", 1, 9, 1, 1)
-    state.output = state.dlg:add_label(" ", 1, 10, 4, 4)
+    state.dlg:add_button("Zeitleiste aktualisieren", refresh_timeline, 1, 9, 4, 1)
+    state.timeline = state.dlg:add_html("<p>Zeitleiste: keine Daten</p>", 1, 10, 4, 1)
+    state.dlg:add_label("Ausgabe:", 1, 11, 1, 1)
+    state.output = state.dlg:add_label(" ", 1, 12, 4, 4)
     state.dlg:show()
     update_report_range()
 
@@ -528,6 +605,7 @@ function deactivate()
     end
     state.status, state.output, state.binary_input = nil, nil, nil
     state.report_type, state.report_range = nil, nil
+    state.timeline = nil
 end
 
 function close()

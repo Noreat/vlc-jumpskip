@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-14
+
+### Added
+
+- Colored segment timeline in the VLC extension: an HTML bar with one cell per
+  runtime percent, distinct colors for intro/recap/outro/preview/post-credits
+  and a white playhead, plus a refresh button. "Segmente anzeigen" and
+  "Intro überspringen" update it as well.
+- `show_segments`/`skip_current` update the timeline from the same CLI result
+  instead of running a second query.
+
+### Notes
+
+- VLC still cannot color its own seekbar from an extension; that requires a
+  Qt interface patch (see `docs/VLC-INTEGRATION.md`).
+
 ## [0.3.0] - 2026-12-14
 
 ### Added
