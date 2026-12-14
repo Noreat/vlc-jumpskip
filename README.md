@@ -1,0 +1,136 @@
+# vlc-jumpskip
+
+Standalone port of the JumpSkip idea for VLC: resolve intro, recap, outro and
+preview timestamps from crowdsourced providers, cache them locally in an own
+format, and make them available for playback without any network connection.
+
+This is an independent project (own code, own cache format, own configuration).
+It does not share files with `mpv-jumpskip` or any other player.
+
+## Status
+
+| Component | State |
+|---|---|
+| `libjumpskip` core (media identity, segments, cache, providers) | in progress |
+| `jumpskipctl` CLI (fetch / playlist / show / prune / stats) | implemented |
+| `jumpskipd` daemon that auto-skips in VLC (HTTP interface) | implemented |
+| VLC Lua extension (menu entry, OSD) | planned |
+| Native VLC module / patch (seekbar colors) | research |
+
+VLC does not expose a plugin API for timeline decorations or player-level
+hotkeys. The working paths are a daemon driving VLC's HTTP interface and a Lua
+extension for menu/OSD; see `docs/VLC-INTEGRATION.md`.
+
+## Requirements
+
+- C99 compiler, `make`, `pkg-config`
+- libcurl development headers (`libcurl4-openssl-dev` on Debian/Ubuntu)
+
+## Build
+
+```sh
+make            # builds ./jumpskipctl
+make daemon     # builds ./jumpskipd
+make test       # unit tests (no network access)
+make integration # CLI + daemon against a mock VLC HTTP interface
+```
+
+## Usage
+
+```sh
+# Cache a single episode (identity parsed from the filename)
+./jumpskipctl fetch "/media/Series/Show.S01E02.1080p.mkv" --duration 1420
+
+# Cache every file of a playlist
+./jumpskipctl playlist /media/series.m3u
+
+# Inspect what is cached
+./jumpskipctl show "/media/Series/Show.S01E02.1080p.mkv"
+./jumpskipctl stats
+
+# Housekeeping
+./jumpskipctl prune
+./jumpskipctl clear
+```
+
+Options such as `--season`, `--episode`, `--imdb`, `--title` and `--year`
+override the values parsed from the file name; `--offline` forbids any provider
+request and answers from the cache only.
+
+## Auto-skip in VLC
+
+VLC can be controlled through its HTTP interface:
+
+```sh
+vlc --extraintf=http --http-host=127.0.0.1 --http-port=8080 --http-password=secret
+```
+
+Start the daemon next to it:
+
+```sh
+./jumpskipd --url http://127.0.0.1:8080 --password secret
+```
+
+The daemon polls `status.json`, resolves the current file from the cache, and
+seeks out of enabled segment types (`--types intro,recap,outro` by default).
+`--no-fetch` forbids provider requests, `--dry-run` only logs decisions and
+`--once` performs a single poll (used by the integration test). Missing
+segments are fetched once and written to the same cache as `jumpskipctl`. A
+segment is skipped at most once, and no skip happens while the user seeks
+manually.
+
+## Configuration
+
+`~/.config/vlc-jumpskip/config.ini` (or `$XDG_CONFIG_HOME`):
+
+```ini
+[cache]
+# empty = $XDG_CACHE_HOME/vlc-jumpskip
+dir=
+ttl_days=30
+empty_ttl_days=3
+max_entries=2000
+max_age_days=180
+
+[providers]
+introdb_key=
+theintrodb_key=
+skipdb_key=
+tmdb_key=
+priority_tv=introdb,theintrodb,skipdb
+priority_movie=introdb,theintrodb,skipdb
+priority_anime=aniskip,introdb,theintrodb,skipdb
+timeout_sec=8
+
+[skip]
+auto_skip=no
+epsilon=1.0
+```
+
+## Cache format
+
+One JSON file per movie/episode, named `e-<fnv1a64>.json` inside the cache
+directory. The format is documented in `include/jumpskip/cache.h`; a corrupt or
+foreign file only affects its own entry.
+
+## Providers
+
+- IntroDB (`api.introdb.app`)
+- TheIntroDB (`api.theintrodb.org`)
+- SkipDB (`api.skipdb.tv`)
+- AniSkip (`api.aniskip.com`, requires a MAL id and episode number)
+
+API keys are optional for reads; some providers rate-limit unauthenticated
+requests. The configured priority order decides which provider is asked; all
+providers are merged into one sorted segment list.
+
+## Tests
+
+`make test` runs the unit tests (media parsing, segment matching, cache,
+config, provider response parsing) without touching the network.
+`make integration` builds both binaries and runs `jumpskipd` against a mock VLC
+HTTP server, asserting that a cached intro is skipped at the right position.
+
+## License
+
+MIT, see `LICENSE`.
