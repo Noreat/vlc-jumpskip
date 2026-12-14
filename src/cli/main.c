@@ -12,6 +12,7 @@
 #include "jumpskip/config.h"
 #include "jumpskip/media.h"
 #include "jumpskip/providers.h"
+#include "jumpskip/resolve.h"
 #include "jumpskip/segment.h"
 #include "jumpskip/util.h"
 #include "jumpskip/version.h"
@@ -20,6 +21,7 @@ typedef struct {
     bool force;
     bool offline;
     bool json;
+    bool no_resolve;
     const char *title;
     int year;
     int season;
@@ -39,6 +41,7 @@ static void usage(FILE *out)
         "  -v, --verbose       debug logging\n"
         "  -q, --quiet         only errors\n"
         "  --version           print the version\n"
+        "  --no-resolve        never resolve titles to IMDb/TMDb ids\n"
         "\n"
         "commands:\n"
         "  fetch [options] PATH...   resolve and cache segment timestamps\n"
@@ -224,6 +227,15 @@ static int query_providers(const js_config *config, const js_media *media,
     return 0;
 }
 
+static int resolve_media(const js_config *config, js_media *media)
+{
+    js_resolve_config resolver;
+    js_resolve_config_init(&resolver);
+    resolver.tmdb_key = config->providers.tmdb_key;
+    resolver.timeout_sec = config->providers.timeout_sec;
+    return js_resolve_media(media, &resolver);
+}
+
 static int fetch_one(js_cache *cache, const js_config *config, const char *path,
                      const fetch_options *options)
 {
@@ -231,6 +243,10 @@ static int fetch_one(js_cache *cache, const js_config *config, const char *path,
     if (build_media(path, options, &media) != 0) {
         js_log(JS_LOG_ERROR, "cannot identify media: %s", path);
         return -1;
+    }
+    if (!options->offline && !options->no_resolve && !media.imdb) {
+        if (resolve_media(config, &media) != 0)
+            js_log(JS_LOG_WARN, "%s: could not resolve an IMDb id, continuing with title only", path);
     }
     char *key = js_media_key(&media);
     if (!key) {
@@ -354,7 +370,8 @@ static int command_fetch(int argc, char **argv, js_cache *cache, const js_config
     return errors == 0 ? 0 : 1;
 }
 
-static int command_show(int argc, char **argv, js_cache *cache, const fetch_options *options)
+static int command_show(int argc, char **argv, js_cache *cache, const js_config *config,
+                        const fetch_options *options)
 {
     if (argc != 1) {
         usage(stderr);
@@ -365,6 +382,8 @@ static int command_show(int argc, char **argv, js_cache *cache, const fetch_opti
         js_log(JS_LOG_ERROR, "cannot identify media: %s", argv[0]);
         return 1;
     }
+    if (!options->no_resolve && !options->offline && !media.imdb)
+        resolve_media(config, &media);
     js_entry entry;
     js_entry_init(&entry);
     int lookup = js_cache_lookup(cache, &media, js_now_sec(), &entry);
@@ -470,6 +489,10 @@ static int command_submit(int argc, char **argv, js_cache *cache, const js_confi
     }
     if (media.duration <= 0 && options.duration > 0)
         media.duration = options.duration;
+    if (!options.no_resolve && !media.imdb) {
+        if (resolve_media(config, &media) != 0)
+            js_log(JS_LOG_WARN, "could not resolve an IMDb id, submitting with title only");
+    }
 
     js_provider_list configured;
     if (js_provider_list_for_media(&config->providers, &media, &configured) != 0) {
@@ -554,6 +577,7 @@ int main(int argc, char **argv)
     js_config_init(&config);
     char *config_path = js_config_default_path();
     const char *cache_dir_override = NULL;
+    bool no_resolve = false;
     int log_level = JS_LOG_INFO;
 
     int index = 1;
@@ -564,6 +588,8 @@ int main(int argc, char **argv)
             config_path = xstrdup_local(argv[++index]);
         } else if (strcmp(arg, "--cache-dir") == 0 && index + 1 < argc) {
             cache_dir_override = argv[++index];
+        } else if (strcmp(arg, "--no-resolve") == 0) {
+            no_resolve = true;
         } else if (strcmp(arg, "-v") == 0 || strcmp(arg, "--verbose") == 0) {
             log_level = JS_LOG_DEBUG;
         } else if (strcmp(arg, "-q") == 0 || strcmp(arg, "--quiet") == 0) {
@@ -646,11 +672,22 @@ int main(int argc, char **argv)
     } else if (strcmp(command, "fetch") == 0 || strcmp(command, "playlist") == 0) {
         fetch_options options;
         memset(&options, 0, sizeof(options));
-        int arg_index = index;
-        for (; arg_index < argc; arg_index++) {
+        options.no_resolve = no_resolve;
+        char **paths = calloc((size_t)(argc > 0 ? argc : 1), sizeof(*paths));
+        if (!paths) {
+            js_log(JS_LOG_ERROR, "out of memory");
+            js_cache_close(cache);
+            free(config_path);
+            js_config_free(&config);
+            return 1;
+        }
+        size_t path_count = 0;
+        for (int arg_index = index; arg_index < argc; arg_index++) {
             const char *arg = argv[arg_index];
             if (!strcmp(arg, "--force")) {
                 options.force = true;
+            } else if (!strcmp(arg, "--no-resolve")) {
+                options.no_resolve = true;
             } else if (!strcmp(arg, "--offline")) {
                 options.offline = true;
             } else if (!strcmp(arg, "--json")) {
@@ -673,13 +710,15 @@ int main(int argc, char **argv)
                 fprintf(stderr, "jumpskipctl: unknown option %s\n", arg);
                 break;
             } else {
-                break;
+                paths[path_count++] = (char *)arg;
             }
         }
-        result = command_fetch(argc - arg_index, argv + arg_index, cache, &config, options);
+        result = command_fetch((int)path_count, paths, cache, &config, options);
+        free(paths);
     } else if (strcmp(command, "submit") == 0) {
         fetch_options options;
         memset(&options, 0, sizeof(options));
+        options.no_resolve = no_resolve;
         js_segment_kind kind = JS_SEG_INTRO;
         double start = -1.0, end = -1.0;
         char *providers[8];
@@ -691,6 +730,8 @@ int main(int argc, char **argv)
             const char *arg = argv[arg_index];
             if (!strcmp(arg, "--yes")) {
                 yes = true;
+            } else if (!strcmp(arg, "--no-resolve")) {
+                options.no_resolve = true;
             } else if (!strcmp(arg, "--type") && arg_index + 1 < argc) {
                 const char *name = argv[++arg_index];
                 if (!js_segment_kind_parse(name, &kind)) {
@@ -742,11 +783,16 @@ int main(int argc, char **argv)
     } else if (strcmp(command, "show") == 0) {
         fetch_options options;
         memset(&options, 0, sizeof(options));
+        options.no_resolve = no_resolve;
         const char *path = NULL;
         for (int arg_index = index; arg_index < argc; arg_index++) {
             const char *arg = argv[arg_index];
             if (!strcmp(arg, "--json")) {
                 options.json = true;
+            } else if (!strcmp(arg, "--offline")) {
+                options.offline = true;
+            } else if (!strcmp(arg, "--no-resolve")) {
+                options.no_resolve = true;
             } else if (!strcmp(arg, "--title") && arg_index + 1 < argc) {
                 options.title = argv[++arg_index];
             } else if (!strcmp(arg, "--year") && arg_index + 1 < argc) {
@@ -771,7 +817,7 @@ int main(int argc, char **argv)
             usage(stderr);
             result = 1;
         } else {
-            result = command_show(1, (char **)&path, cache, &options);
+            result = command_show(1, (char **)&path, cache, &config, &options);
         }
     } else {
         fprintf(stderr, "jumpskipctl: unknown command %s\n", command);

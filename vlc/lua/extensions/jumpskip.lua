@@ -467,7 +467,7 @@ end
 function descriptor()
     return {
         title = "JumpSkip",
-        version = "0.2.1",
+        version = "0.3.0",
         author = "Noreat",
         url = "https://github.com/Noreat/vlc-jumpskip",
         shortdesc = "Intro/Outro-Segmente aus dem Offline-Cache",

@@ -14,6 +14,7 @@
 #include "jumpskip/config.h"
 #include "jumpskip/media.h"
 #include "jumpskip/providers.h"
+#include "jumpskip/resolve.h"
 #include "jumpskip/segment.h"
 #include "jumpskip/util.h"
 #include "jumpskip/version.h"
@@ -484,6 +485,13 @@ int main(int argc, char **argv)
             continue;
         }
         media.duration = status.duration;
+        if (options.allow_fetch && !media.imdb) {
+            js_resolve_config resolver;
+            js_resolve_config_init(&resolver);
+            resolver.tmdb_key = config.providers.tmdb_key;
+            resolver.timeout_sec = config.providers.timeout_sec;
+            js_resolve_media(&media, &resolver);
+        }
         char *key = js_media_key(&media);
         if (!key) {
             js_media_free(&media);

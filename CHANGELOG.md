@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-14
+
+### Added
+
+- Title to IMDb resolution before provider queries and submissions:
+  - Cinemeta search (no API key needed) and optional TMDb search
+  - release-tag cleanup for the search query (`1080p`, `WEB-DL`, `x265`,
+    `GROUP`, bracketed noise, years)
+  - scored candidate matching with year conflict rejection
+  - `--no-resolve` to disable it, `show --offline` to stay local
+- `JUMPSKIP_CINEMETA_BASE` and `JUMPSKIP_TMDB_BASE` overrides.
+- Shared HTTP module (`js_http_request`) used by providers, resolution and
+  tests.
+- Integration test covers title resolution through a mock Cinemeta.
+
+### Fixed
+
+- Submissions no longer go out without an IMDb id when the file name only
+  carries a title; the id is resolved first.
+- Titles with release tags no longer produce wrong search queries.
+- `fetch` accepts options after the file path (like `submit` and `show`).
+
 ## [0.2.1] - 2026-12-14
 
 ### Fixed

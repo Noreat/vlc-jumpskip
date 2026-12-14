@@ -8,7 +8,7 @@ CPPFLAGS += -DJSMN_STATIC -Iinclude -Isrc -Ithird_party -D_GNU_SOURCE
 CURL_CFLAGS := $(shell $(PKG_CONFIG) --cflags libcurl 2>/dev/null)
 CURL_LIBS   := $(shell $(PKG_CONFIG) --libs libcurl 2>/dev/null || echo -lcurl)
 
-LIB_SRC := src/util.c src/config.c src/media.c src/segment.c src/cache.c src/providers.c
+LIB_SRC := src/util.c src/http.c src/config.c src/resolve.c src/media.c src/segment.c src/cache.c src/providers.c
 LIB_OBJ := $(patsubst src/%.c,build/%.o,$(LIB_SRC))
 
 CLI_OBJ := build/cli_main.o

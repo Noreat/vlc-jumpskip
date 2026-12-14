@@ -8,10 +8,10 @@
 #endif
 
 #include "jumpskip/providers.h"
+#include "jumpskip/http.h"
 #include "jumpskip/util.h"
 
 #include <ctype.h>
-#include <curl/curl.h>
 #include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -20,8 +20,6 @@
 
 #include "jsmn.h"
 
-#define JS_HTTP_BODY_LIMIT      ((size_t)4 * 1024u * 1024u)
-#define JS_HTTP_CONNECT_TIMEOUT 4
 #define JS_HTTP_DEFAULT_TIMEOUT 8
 
 #define JS_DEFAULT_PRIORITY       "introdb,theintrodb,skipdb"
@@ -679,127 +677,6 @@ int js_provider_list_for_media(const js_provider_config *config,
 }
 
 /* ------------------------------------------------------------------ */
-/* HTTP transport                                                      */
-/* ------------------------------------------------------------------ */
-
-typedef struct {
-    char  *data;
-    size_t length;
-    size_t capacity;
-    bool   too_large;
-} http_body;
-
-static size_t http_body_write(char *data, size_t size, size_t count,
-                              void *userdata)
-{
-    http_body *body = userdata;
-    size_t chunk = size * count;
-    if (chunk == 0)
-        return 0;
-    if (body->length + chunk > JS_HTTP_BODY_LIMIT) {
-        body->too_large = true;
-        return 0;
-    }
-    if (body->length + chunk + 1 > body->capacity) {
-        size_t next = body->capacity ? body->capacity : 4096;
-        while (next < body->length + chunk + 1)
-            next *= 2;
-        char *grown = realloc(body->data, next);
-        if (!grown)
-            return 0;
-        body->data = grown;
-        body->capacity = next;
-    }
-    memcpy(body->data + body->length, data, chunk);
-    body->length += chunk;
-    body->data[body->length] = '\0';
-    return chunk;
-}
-
-static int curl_ready(void)
-{
-    static bool initialized;
-    static bool failed;
-    if (initialized)
-        return 0;
-    if (failed)
-        return -1;
-    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
-        failed = true;
-        return -1;
-    }
-    initialized = true;
-    return 0;
-}
-
-static int http_request(const char *method, const char *url, const char *header,
-                        const char *payload, int timeout, http_body *body,
-                        long *status, char *error, size_t error_size)
-{
-    CURL *curl = curl_easy_init();
-    if (!curl) {
-        snprintf(error, error_size, "curl init failed");
-        return -1;
-    }
-
-    struct curl_slist *headers = NULL;
-    if (header && !(headers = curl_slist_append(headers, header))) {
-        snprintf(error, error_size, "out of memory");
-        curl_easy_cleanup(curl);
-        return -1;
-    }
-    if (payload) {
-        struct curl_slist *extended =
-            curl_slist_append(headers, "Content-Type: application/json");
-        if (!extended) {
-            curl_slist_free_all(headers);
-            snprintf(error, error_size, "out of memory");
-            curl_easy_cleanup(curl);
-            return -1;
-        }
-        headers = extended;
-    }
-
-    int connect_timeout = timeout < JS_HTTP_CONNECT_TIMEOUT ? timeout
-                                                            : JS_HTTP_CONNECT_TIMEOUT;
-
-    curl_easy_setopt(curl, CURLOPT_URL, url);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, (long)timeout);
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, (long)connect_timeout);
-    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "vlc-jumpskip/0.1");
-    curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
-    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, http_body_write);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, body);
-    if (headers)
-        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-    if (payload) {
-        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, payload);
-        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, (long)strlen(payload));
-    } else if (method && strcmp(method, "POST") == 0) {
-        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, "");
-        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, 0L);
-    }
-
-    CURLcode code = curl_easy_perform(curl);
-    if (code == CURLE_OK)
-        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, status);
-
-    if (code != CURLE_OK) {
-        if (body->too_large)
-            snprintf(error, error_size, "response exceeds %lu bytes",
-                     (unsigned long)JS_HTTP_BODY_LIMIT);
-        else
-            snprintf(error, error_size, "%s", curl_easy_strerror(code));
-    }
-
-    curl_slist_free_all(headers);
-    curl_easy_cleanup(curl);
-    return code == CURLE_OK ? 0 : -1;
-}
-
-/* ------------------------------------------------------------------ */
 /* Request building                                                    */
 /* ------------------------------------------------------------------ */
 
@@ -972,7 +849,7 @@ int js_providers_query(const js_media *media, const char *provider,
         return -1;
     }
 
-    if (curl_ready() != 0) {
+    if (js_http_init() != 0) {
         snprintf(out->error, sizeof out->error, "curl init failed");
         return -1;
     }
@@ -988,10 +865,10 @@ int js_providers_query(const js_media *media, const char *provider,
     int timeout = config && config->timeout_sec > 0 ? config->timeout_sec
                                                     : JS_HTTP_DEFAULT_TIMEOUT;
 
-    http_body body;
+    js_http_body body;
     memset(&body, 0, sizeof body);
     long status = 0;
-    int rc = http_request("GET", url, header, NULL, timeout, &body, &status,
+    int rc = js_http_request("GET", url, header, NULL, timeout, &body, &status,
                           out->error, sizeof out->error);
 
     free(url);
@@ -1287,7 +1164,7 @@ int js_providers_submit(const js_media *media, js_segment_kind kind, double star
                  "missing media data for this provider");
         return -1;
     }
-    if (curl_ready() != 0) {
+    if (js_http_init() != 0) {
         free(payload);
         snprintf(out->message, sizeof out->message, "curl init failed");
         return -1;
@@ -1317,11 +1194,11 @@ int js_providers_submit(const js_media *media, js_segment_kind kind, double star
 
     int timeout = config && config->timeout_sec > 0 ? config->timeout_sec
                                                     : JS_HTTP_DEFAULT_TIMEOUT;
-    http_body body;
+    js_http_body body;
     memset(&body, 0, sizeof body);
     long status = 0;
     char error[128] = "";
-    int rc = http_request("POST", url, header, payload, timeout, &body, &status,
+    int rc = js_http_request("POST", url, header, payload, timeout, &body, &status,
                           error, sizeof error);
     free(url);
     free(header);

@@ -146,6 +146,20 @@ One JSON file per movie/episode, named `e-<fnv1a64>.json` inside the cache
 directory. The format is documented in `include/jumpskip/cache.h`; a corrupt or
 foreign file only affects its own entry.
 
+## Title resolution
+
+Files usually carry only a title. Before querying or submitting, the identity
+is resolved to an IMDb id (and TMDb/TVDB ids when a TMDb key is configured):
+
+1. ids from metadata/file name are used directly
+2. Cinemeta search (`v3-cinemeta.strem.io`), no key required
+3. TMDb search plus `external_ids` when `tmdb_key` is set
+
+Release tags (`1080p`, `WEB-DL`, `x265`, group names, bracketed noise, years)
+are stripped from the search query, and candidates are scored by title
+similarity and release year; a year conflict rejects the candidate. Disable
+resolution with `--no-resolve`, and keep `show` fully local with `--offline`.
+
 ## Providers
 
 - IntroDB (`api.introdb.app`)

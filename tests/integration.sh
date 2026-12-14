@@ -55,7 +55,7 @@ with open(os.path.join(cache, name), "w", encoding="utf-8") as handle:
 PY
 
 # CLI reads the cache without any provider request.
-"$ROOT/jumpskipctl" --cache-dir "$CACHE" show "$MEDIA" | grep -q "intro"
+"$ROOT/jumpskipctl" --cache-dir "$CACHE" show --no-resolve "$MEDIA" | grep -q "intro"
 "$ROOT/jumpskipctl" --cache-dir "$CACHE" fetch --offline "$MEDIA" >/dev/null
 "$ROOT/jumpskipctl" --cache-dir "$CACHE" stats | grep -q "entries	1"
 
@@ -96,5 +96,17 @@ grep -q '"segment_type":"outro"' "$TMP/provider.log"
 grep -q '"start_sec":1300.000' "$TMP/provider.log"
 
 "$ROOT/jumpskipctl" $SUBMIT_ARGS show --json "$MEDIA" $IDENTITY | grep -q '"kind":"outro"'
+
+# Title -> IMDb resolution: a file without ids is resolved through Cinemeta,
+# then the provider query uses the resolved id and the cache is id-keyed.
+NEW_MEDIA="/media/New.Show.S02E03.mkv"
+BASE="http://127.0.0.1:$PROVIDER_PORT"
+OUT=$(JUMPSKIP_CINEMETA_BASE="$BASE/cinemeta" JUMPSKIP_INTRODB_BASE="$BASE" \
+      "$ROOT/jumpskipctl" $SUBMIT_ARGS fetch "$NEW_MEDIA" --duration 1400 2>&1)
+echo "$OUT" | grep -q "tt7654321"
+grep -q "GET /segments?imdb_id=tt7654321" "$TMP/provider.log"
+OUT=$(JUMPSKIP_CINEMETA_BASE="$BASE/cinemeta" JUMPSKIP_INTRODB_BASE="$BASE" \
+      "$ROOT/jumpskipctl" $SUBMIT_ARGS show --json "$NEW_MEDIA" 2>&1)
+echo "$OUT" | grep -q '"kind":"intro"'
 
 echo "integration test passed"
