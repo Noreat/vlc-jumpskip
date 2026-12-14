@@ -14,8 +14,10 @@ class Handler(BaseHTTPRequestHandler):
         with open(LOG, "a", encoding="utf-8") as log:
             log.write("GET " + self.path + "\n")
         if self.path.startswith("/cinemeta/catalog/"):
+            bulk = "Bulk" in self.path
             payload = json.dumps({"metas": [{
-                "id": "tt7654321", "name": "New Show",
+                "id": "tt1111111" if bulk else "tt7654321",
+                "name": "Bulk Show" if bulk else "New Show",
                 "releaseInfo": "2020", "type": "series",
             }]}).encode()
         elif self.path.startswith("/segments"):

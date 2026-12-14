@@ -109,4 +109,18 @@ OUT=$(JUMPSKIP_CINEMETA_BASE="$BASE/cinemeta" JUMPSKIP_INTRODB_BASE="$BASE" \
       "$ROOT/jumpskipctl" $SUBMIT_ARGS show --json "$NEW_MEDIA" 2>&1)
 echo "$OUT" | grep -q '"kind":"intro"'
 
+# "Alle laden" must use the list entries even when the file has no .m3u suffix
+# (the VLC extension writes an os.tmpname() file).
+cat > "$TMP/bulk-list" <<EOF
+#EXTM3U
+/media/Bulk.Show.S01E01.mkv
+/media/Bulk.Show.S01E02.mkv
+EOF
+OUT=$(JUMPSKIP_CINEMETA_BASE="$BASE/cinemeta" JUMPSKIP_INTRODB_BASE="$BASE" \
+      "$ROOT/jumpskipctl" $SUBMIT_ARGS playlist "$TMP/bulk-list" --duration 1400 2>&1)
+echo "$OUT" | grep -q "Bulk Show S01E01"
+echo "$OUT" | grep -q "Bulk Show S01E02"
+JUMPSKIP_CINEMETA_BASE="$BASE/cinemeta" JUMPSKIP_INTRODB_BASE="$BASE" \
+      "$ROOT/jumpskipctl" $SUBMIT_ARGS show --json "/media/Bulk.Show.S01E02.mkv" | grep -q '"kind":"intro"'
+
 echo "integration test passed"

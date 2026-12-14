@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] - 2026-12-14
+
+### Fixed
+
+- "Alle Intros laden" in the VLC extension now processes the playback playlist
+  instead of the temporary file itself: the temporary list ends in `.m3u`, and
+  `jumpskipctl playlist` forces playlist parsing for its argument and also
+  detects a `#EXTM3U` header, so suffix-less list files work too.
+
 ## [0.4.0] - 2026-12-14
 
 ### Added

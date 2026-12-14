@@ -333,17 +333,29 @@ static int read_playlist(const char *path, char ***paths, size_t *count)
 static bool looks_like_playlist(const char *path)
 {
     size_t length = strlen(path);
-    return (length > 4 && js_str_ieq(path + length - 4, ".m3u")) ||
-           (length > 5 && js_str_ieq(path + length - 5, ".m3u8"));
+    if ((length > 4 && js_str_ieq(path + length - 4, ".m3u")) ||
+        (length > 5 && js_str_ieq(path + length - 5, ".m3u8")))
+        return true;
+    FILE *handle = fopen(path, "r");
+    if (!handle)
+        return false;
+    char line[64];
+    bool playlist = false;
+    if (fgets(line, sizeof line, handle)) {
+        char *text = js_trim(line);
+        playlist = strncmp(text, "#EXTM3U", 7) == 0;
+    }
+    fclose(handle);
+    return playlist;
 }
 
 static int command_fetch(int argc, char **argv, js_cache *cache, const js_config *config,
-                         fetch_options options)
+                         fetch_options options, bool force_playlist)
 {
     int errors = 0;
     bool any = false;
     for (int i = 0; i < argc; i++) {
-        if (looks_like_playlist(argv[i])) {
+        if (force_playlist || looks_like_playlist(argv[i])) {
             char **paths = NULL;
             size_t count = 0;
             if (read_playlist(argv[i], &paths, &count) == 0) {
@@ -713,7 +725,8 @@ int main(int argc, char **argv)
                 paths[path_count++] = (char *)arg;
             }
         }
-        result = command_fetch((int)path_count, paths, cache, &config, options);
+        result = command_fetch((int)path_count, paths, cache, &config, options,
+                               strcmp(command, "playlist") == 0);
         free(paths);
     } else if (strcmp(command, "submit") == 0) {
         fetch_options options;

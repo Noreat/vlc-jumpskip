@@ -168,6 +168,9 @@ assert_true(timeline_html, "timeline html was not rendered")
 buttons["Alle Intros laden"]()
 local playlist_command = commands[#commands]
 assert_true(playlist_command:find("playlist '", 1, true), "playlist command missing")
+local playlist_path = playlist_command:match("playlist '([^']+)'")
+assert_true(playlist_path and playlist_path:sub(-4) == ".m3u",
+    "playlist temp file needs an .m3u suffix: " .. tostring(playlist_path))
 assert_true(last_playlist and last_playlist:find("S01E03.mkv", 1, true),
     "playlist file lacks second entry")
 assert_true(last_playlist and last_playlist:find("S01E04.mkv", 1, true),

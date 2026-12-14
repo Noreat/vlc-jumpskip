@@ -1,6 +1,6 @@
 #ifndef JUMPSKIP_VERSION_H
 #define JUMPSKIP_VERSION_H
 
-#define JUMPSKIP_VERSION "0.4.0"
+#define JUMPSKIP_VERSION "0.4.1"
 
 #endif

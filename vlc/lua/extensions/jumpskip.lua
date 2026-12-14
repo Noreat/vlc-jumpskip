@@ -374,7 +374,7 @@ local function load_playlist()
         set_status("Playlist ist leer")
         return
     end
-    local temporary = os.tmpname()
+    local temporary = os.tmpname() .. ".m3u"
     local handle = io.open(temporary, "w")
     if not handle then
         set_status("Kann temporäre Datei nicht schreiben")
@@ -542,7 +542,7 @@ end
 function descriptor()
     return {
         title = "JumpSkip",
-        version = "0.4.0",
+        version = "0.4.1",
         author = "Noreat",
         url = "https://github.com/Noreat/vlc-jumpskip",
         shortdesc = "Intro/Outro-Segmente aus dem Offline-Cache",
