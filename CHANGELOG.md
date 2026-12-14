@@ -1,0 +1,44 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+The format follows [Keep a Changelog](https://keepachangelog.com/) and the
+project uses [Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - 2026-12-14
+
+First public release.
+
+### Added
+
+- `libjumpskip` C99 core:
+  - media identity from filenames (`S01E02`, `1x02`, season folders, release
+    years, IMDb ids)
+  - segment model and matcher with epsilon handling for intro, recap, outro,
+    preview and post-credits
+  - persistent cache in an own format (`e-<fnv1a64>.json`), atomic writes,
+    TTL, age/size pruning, no shared index file
+  - provider layer for IntroDB, TheIntroDB, SkipDB and AniSkip (libcurl,
+    jsmn, configurable priority and API keys)
+- `jumpskipctl` CLI: `fetch`, `playlist`, `show`, `stats`, `prune`, `clear`,
+  `cache-dir`, `config-path`; overrides for title/year/season/episode/imdb and
+  `--offline` / `--force`.
+- `jumpskipd` daemon: polls the VLC HTTP interface, resolves the current file
+  from the cache, fetches missing segments once and seeks out of enabled
+  segment types. Flags: `--dry-run`, `--no-fetch`, `--once`, `--interval`,
+  `--types`.
+- INI configuration with defaults (`config.ini.example`).
+- Unit tests for media parsing, segment matching, cache, config and provider
+  response parsing (254 provider checks), plus an integration test that runs
+  `jumpskipd` against a mock VLC HTTP server.
+- Documentation: README, VLC integration analysis, build and CI workflow.
+
+### Known limitations
+
+- VLC exposes no plugin API for timeline decorations or player-level hotkeys.
+  Colored seekbar segments and an on-video skip button require a VLC patch; see
+  `docs/VLC-INTEGRATION.md`.
+- Provider requests are synchronous in `jumpskipctl`; the daemon performs one
+  fetch per file and serves it from cache afterwards.
+- AniSkip requires an explicit MAL id and episode number.
+
+[0.1.0]: https://github.com/Noreat/vlc-jumpskip/releases/tag/v0.1.0

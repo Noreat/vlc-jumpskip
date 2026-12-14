@@ -16,6 +16,7 @@
 #include "jumpskip/providers.h"
 #include "jumpskip/segment.h"
 #include "jumpskip/util.h"
+#include "jumpskip/version.h"
 
 #define MAX_TOKENS 512
 #define MAX_PATH_LEN 2048
@@ -321,7 +322,8 @@ static void usage(FILE *out)
         "  --no-fetch         never contact providers, cache only\n"
         "  --once             poll a single time\n"
         "  --dry-run          log decisions without seeking\n"
-        "  -v, --verbose      debug logging\n");
+        "  -v, --verbose      debug logging\n"
+        "  --version          print the version\n");
 }
 
 static int parse_types(daemon_options *options, const char *list)
@@ -388,6 +390,10 @@ int main(int argc, char **argv)
             log_level = JS_LOG_DEBUG;
         } else if (!strcmp(arg, "-h") || !strcmp(arg, "--help")) {
             usage(stdout);
+            free(options.base_url);
+            return 0;
+        } else if (!strcmp(arg, "--version")) {
+            printf("jumpskipd %s\n", JUMPSKIP_VERSION);
             free(options.base_url);
             return 0;
         } else {

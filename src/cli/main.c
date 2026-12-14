@@ -13,6 +13,7 @@
 #include "jumpskip/providers.h"
 #include "jumpskip/segment.h"
 #include "jumpskip/util.h"
+#include "jumpskip/version.h"
 
 typedef struct {
     bool force;
@@ -36,6 +37,7 @@ static void usage(FILE *out)
         "  --cache-dir DIR     override the cache directory\n"
         "  -v, --verbose       debug logging\n"
         "  -q, --quiet         only errors\n"
+        "  --version           print the version\n"
         "\n"
         "commands:\n"
         "  fetch [options] PATH...   resolve and cache segment timestamps\n"
@@ -418,6 +420,11 @@ int main(int argc, char **argv)
             log_level = JS_LOG_ERROR;
         } else if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0) {
             usage(stdout);
+            free(config_path);
+            js_config_free(&config);
+            return 0;
+        } else if (strcmp(arg, "--version") == 0) {
+            printf("jumpskipctl %s\n", JUMPSKIP_VERSION);
             free(config_path);
             js_config_free(&config);
             return 0;
