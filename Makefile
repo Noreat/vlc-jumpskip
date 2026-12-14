@@ -17,7 +17,7 @@ DAEMON_OBJ := build/daemon_main.o
 TEST_SRC := $(wildcard tests/test_*.c)
 TEST_BIN := $(patsubst tests/%.c,build/tests/%,$(TEST_SRC))
 
-.PHONY: all clean test cli daemon integration
+.PHONY: all clean test cli daemon integration dist
 
 all: jumpskipctl
 
@@ -52,6 +52,13 @@ test: $(TEST_BIN)
 
 integration: jumpskipctl jumpskipd
 	sh tests/integration.sh
+
+dist: jumpskipctl jumpskipd
+	@mkdir -p dist/linux-$(shell uname -m)
+	cp jumpskipctl jumpskipd dist/linux-$(shell uname -m)/
+	strip dist/linux-$(shell uname -m)/jumpskipctl dist/linux-$(shell uname -m)/jumpskipd
+	cd dist/linux-$(shell uname -m) && sha256sum jumpskipctl jumpskipd > SHA256SUMS
+	@echo "binaries in dist/linux-$(shell uname -m)"
 
 clean:
 	rm -rf build jumpskipctl jumpskipd

@@ -44,6 +44,10 @@ make integration # CLI + daemon against a mock VLC HTTP interface
 # Cache every file of a playlist
 ./jumpskipctl playlist /media/series.m3u
 
+# Report a segment (dry run first, --yes sends it)
+./jumpskipctl submit "/media/Series/Show.S01E02.1080p.mkv" \
+    --type intro --start 10 --end 40
+
 # Inspect what is cached
 ./jumpskipctl show "/media/Series/Show.S01E02.1080p.mkv"
 ./jumpskipctl stats
@@ -123,6 +127,39 @@ foreign file only affects its own entry.
 API keys are optional for reads; some providers rate-limit unauthenticated
 requests. The configured priority order decides which provider is asked; all
 providers are merged into one sorted segment list.
+
+## Reporting segments
+
+`jumpskipctl submit` reports a segment to every provider that has an API key
+and supports the type. It validates the range, prints exactly what would be
+sent (without keys) and only sends with `--yes`:
+
+```sh
+./jumpskipctl submit "/media/Series/Show.S01E02.mkv" \
+    --type outro --start 1300 --end 1390 --duration 1420 --yes
+```
+
+Accepted submissions are merged into the local cache. `--provider introdb`
+limits the attempt to one provider; `409` from a provider counts as success
+("already submitted"). The VLC extension exposes the same feature with
+"Start = jetzt", "Ende = jetzt", "Prüfen" and "Melden".
+
+### VLC extension
+
+```sh
+mkdir -p ~/.local/share/vlc/lua/extensions
+cp vlc/lua/extensions/jumpskip.lua ~/.local/share/vlc/lua/extensions/
+```
+
+Restart VLC and open `Ansicht -> Erweiterungen -> JumpSkip`. Set the path to
+`jumpskipctl` in the dialog if it is not on `PATH`.
+
+## Prebuilt binaries
+
+`dist/linux-x86_64/` contains stripped `jumpskipctl` and `jumpskipd` builds
+together with `SHA256SUMS`. They are dynamically linked against libcurl and
+glibc and target current x86_64 Linux systems; building from source is always
+preferred.
 
 ## Tests
 

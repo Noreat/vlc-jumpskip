@@ -64,6 +64,11 @@ A Lua extension in `~/.local/share/vlc/lua/extensions/` appears under
 It cannot register hotkeys, cannot skip automatically (no timers) and cannot
 draw on the seekbar.
 
+The shipped extension (`vlc/lua/extensions/jumpskip.lua`) implements that
+subset: "Aktuelle Datei laden", "Alle Intros laden", manual "Intro
+überspringen", OSD segment display, cache stats/clear and segment reporting
+with a start/end capture and a dry-run button.
+
 ## Option C: native module or patch
 
 For feature parity with the mpv script (seekbar colors, clickable skip button,

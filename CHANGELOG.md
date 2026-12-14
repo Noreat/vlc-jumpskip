@@ -4,6 +4,29 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-14
+
+### Added
+
+- Segment submission (reporting) for IntroDB, TheIntroDB and SkipDB:
+  - `jumpskipctl submit <file> --type … --start … --end …`
+  - dry run by default, sending requires `--yes`
+  - validation (end > start, minimum length, provider/ID requirements)
+  - clear per-provider results, `409` is treated as "already submitted"
+  - accepted segments are merged into the local cache
+- VLC extension can now report segments: type drop-down, "Start = jetzt",
+  "Ende = jetzt", a dry-run button and a real "Melden" button.
+- `JUMPSKIP_INTRODB_BASE`, `JUMPSKIP_THEINTRODB_BASE`, `JUMPSKIP_SKIPDB_BASE`
+  and `JUMPSKIP_ANISKIP_BASE` override the provider base URLs (self-hosting,
+  tests).
+- Prebuilt Linux x86_64 binaries in `dist/linux-x86_64`.
+- Integration test covers submission against a mock provider.
+
+### Changed
+
+- `show` and `submit` accept options before or after the file path.
+- The VLC extension moved the output panel down and gained a reporting area.
+
 ## [0.1.0] - 2026-12-14
 
 First public release.

@@ -49,6 +49,34 @@ int js_providers_query(const js_media *media, const char *provider,
                        const js_provider_config *config, js_provider_result *out);
 
 /*
+ * Submission (reporting timestamps).
+ * Providers without a configured API key cannot be used; the caller decides
+ * which providers to ask and whether to send at all.
+ */
+typedef struct {
+    bool ok;
+    long http_status;
+    char message[200];  /* human readable status or error */
+} js_submit_result;
+
+bool js_provider_supports_submission(const char *provider, js_segment_kind kind);
+
+/*
+ * Builds the JSON request body for one provider/segment. Returns 0 on success
+ * and a malloc'd string in *json_out, -1 when the provider does not support the
+ * segment type (or the media lacks required ids). No network access.
+ */
+int js_provider_submission_payload(const char *provider, const js_media *media,
+                                   js_segment_kind kind, double start, double end,
+                                   double duration, char **json_out);
+
+/* Sends one submission. Returns 0 when the provider accepted it (2xx or 409),
+ * -1 otherwise; out describes the result in both cases. */
+int js_providers_submit(const js_media *media, js_segment_kind kind, double start,
+                        double end, const js_provider_config *config,
+                        const char *provider, js_submit_result *out);
+
+/*
  * Pure response parser, exposed for tests. duration is used for segments whose
  * end is anchored to the end of the file (outros, previews).
  */

@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <limits.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -44,6 +45,7 @@ static void usage(FILE *out)
         "  playlist [options] PATH|M3U\n"
         "                            fetch every entry of a playlist\n"
         "  show [--json] PATH        print cached segments\n"
+        "  submit [options] PATH     report a segment to the providers\n"
         "  stats                     cache statistics\n"
         "  prune                     apply max_entries / max_age_days\n"
         "  clear                     delete all cached entries\n"
@@ -58,7 +60,14 @@ static void usage(FILE *out)
         "  --season N          override the season\n"
         "  --episode N         override the episode\n"
         "  --imdb ID           override the IMDb id (tt...)\n"
-        "  --duration SECONDS  runtime, used for end-anchored segments\n");
+        "  --duration SECONDS  runtime, used for end-anchored segments\n"
+        "\n"
+        "submit options:\n"
+        "  --type KIND         intro, recap, outro, preview or post_credits\n"
+        "  --start SECONDS     segment start\n"
+        "  --end SECONDS       segment end\n"
+        "  --provider NAME     only report to this provider (repeatable)\n"
+        "  --yes               actually send; without it the request is a dry run\n");
 }
 
 static void fatal(const char *message)
@@ -386,6 +395,147 @@ static int command_show(int argc, char **argv, js_cache *cache, const fetch_opti
     return 0;
 }
 
+
+static int merge_submitted_segment(js_cache *cache, const js_config *config,
+                                   const js_media *media, js_segment_kind kind,
+                                   double start, double end, const char *provider_name)
+{
+    js_entry entry;
+    js_entry_init(&entry);
+    int lookup = js_cache_lookup(cache, media, js_now_sec(), &entry);
+    if (lookup == 0) {
+        entry.key = js_media_key(media);
+        if (!entry.key) {
+            js_entry_free(&entry);
+            return -1;
+        }
+        media_copy(&entry.media, media);
+        entry.fetched_at = js_now_sec();
+        entry.expires_at = entry_expiry(config->ttl_days);
+    }
+
+    bool duplicate = false;
+    for (size_t i = 0; i < entry.segment_count; i++) {
+        const js_segment *segment = &entry.segments[i];
+        if (segment->kind == kind && fabs(segment->start - start) < 0.5 &&
+            fabs(segment->end - end) < 0.5) {
+            duplicate = true;
+            break;
+        }
+    }
+    if (!duplicate) {
+        js_segment *grown = realloc(entry.segments,
+                                    (entry.segment_count + 1) * sizeof(*entry.segments));
+        if (!grown) {
+            js_entry_free(&entry);
+            return -1;
+        }
+        entry.segments = grown;
+        js_segment *segment = &entry.segments[entry.segment_count++];
+        memset(segment, 0, sizeof(*segment));
+        segment->kind = kind;
+        segment->start = start;
+        segment->end = end;
+        snprintf(segment->provider, sizeof(segment->provider), "%s", provider_name);
+        js_segments_sort(entry.segments, entry.segment_count);
+    }
+    entry.expires_at = entry_expiry(entry.segment_count > 0 ? config->ttl_days
+                                                            : config->empty_ttl_days);
+    int rc = js_cache_store(cache, &entry);
+    js_entry_free(&entry);
+    return rc;
+}
+
+static int command_submit(int argc, char **argv, js_cache *cache, const js_config *config,
+                          fetch_options options, js_segment_kind kind, double start,
+                          double end, char **providers, size_t provider_count, bool yes)
+{
+    if (argc != 1) {
+        fprintf(stderr, "jumpskipctl: submit needs exactly one file\n");
+        return 1;
+    }
+    if (!(end > start)) {
+        fprintf(stderr, "jumpskipctl: --end must be greater than --start\n");
+        return 1;
+    }
+    if (end - start < 3.0) {
+        fprintf(stderr, "jumpskipctl: segment is shorter than 3 seconds\n");
+        return 1;
+    }
+
+    js_media media;
+    if (build_media(argv[0], &options, &media) != 0) {
+        js_log(JS_LOG_ERROR, "cannot identify media: %s", argv[0]);
+        return 1;
+    }
+    if (media.duration <= 0 && options.duration > 0)
+        media.duration = options.duration;
+
+    js_provider_list configured;
+    if (js_provider_list_for_media(&config->providers, &media, &configured) != 0) {
+        js_media_free(&media);
+        return 1;
+    }
+
+    int accepted = 0, attempted = 0, planned = 0;
+
+    for (size_t i = 0; i < configured.count; i++) {
+        const char *name = configured.names[i];
+        if (provider_count > 0) {
+            bool wanted = false;
+            for (size_t p = 0; p < provider_count; p++)
+                if (strcmp(providers[p], name) == 0)
+                    wanted = true;
+            if (!wanted)
+                continue;
+        }
+        if (!js_provider_supports_submission(name, kind)) {
+            js_log(JS_LOG_DEBUG, "%s: segment type not supported", name);
+            continue;
+        }
+        char *payload = NULL;
+        if (js_provider_submission_payload(name, &media, kind, start, end,
+                                           media.duration, &payload) != 0) {
+            fprintf(stderr, "%s\tskipped\tmissing media data\n", name);
+            continue;
+        }
+        if (!yes) {
+            planned++;
+            printf("%s\tdry-run\t%s\n", name, payload);
+            free(payload);
+            continue;
+        }
+        free(payload);
+        js_submit_result result;
+        attempted++;
+        if (js_providers_submit(&media, kind, start, end, &config->providers, name,
+                                &result) == 0) {
+            accepted++;
+            printf("%s\tok\t%s\n", name, result.message);
+            if (merge_submitted_segment(cache, config, &media, kind, start, end, name) != 0)
+                js_log(JS_LOG_WARN, "could not merge submitted segment into cache");
+        } else {
+            printf("%s\tfailed\t%s\n", name, result.message);
+        }
+    }
+    js_provider_list_free(&configured);
+
+    if (!yes) {
+        if (planned == 0)
+            fprintf(stderr, "jumpskipctl: no provider with API key supports this segment\n");
+        else
+            fprintf(stderr, "jumpskipctl: dry run, add --yes to submit\n");
+        js_media_free(&media);
+        return planned > 0 ? 0 : 1;
+    }
+    js_media_free(&media);
+    if (attempted == 0) {
+        fprintf(stderr, "jumpskipctl: no provider attempted (API key missing or type unsupported)\n");
+        return 1;
+    }
+    return accepted > 0 ? 0 : 1;
+}
+
 static int command_stats(js_cache *cache)
 {
     int count = js_cache_count(cache);
@@ -527,26 +677,102 @@ int main(int argc, char **argv)
             }
         }
         result = command_fetch(argc - arg_index, argv + arg_index, cache, &config, options);
-    } else if (strcmp(command, "show") == 0) {
+    } else if (strcmp(command, "submit") == 0) {
         fetch_options options;
         memset(&options, 0, sizeof(options));
-        int arg_index = index;
-        for (; arg_index < argc; arg_index++) {
-            if (!strcmp(argv[arg_index], "--json")) {
-                options.json = true;
-            } else if (!strcmp(argv[arg_index], "--title") && arg_index + 1 < argc) {
+        js_segment_kind kind = JS_SEG_INTRO;
+        double start = -1.0, end = -1.0;
+        char *providers[8];
+        size_t provider_count = 0;
+        bool yes = false;
+        bool have_kind = false;
+        const char *path = NULL;
+        for (int arg_index = index; arg_index < argc; arg_index++) {
+            const char *arg = argv[arg_index];
+            if (!strcmp(arg, "--yes")) {
+                yes = true;
+            } else if (!strcmp(arg, "--type") && arg_index + 1 < argc) {
+                const char *name = argv[++arg_index];
+                if (!js_segment_kind_parse(name, &kind)) {
+                    fprintf(stderr, "jumpskipctl: unknown segment type %s\n", name);
+                    break;
+                }
+                have_kind = true;
+            } else if (!strcmp(arg, "--start") && arg_index + 1 < argc) {
+                start = parse_double(argv[++arg_index], -1.0);
+            } else if (!strcmp(arg, "--end") && arg_index + 1 < argc) {
+                end = parse_double(argv[++arg_index], -1.0);
+            } else if (!strcmp(arg, "--duration") && arg_index + 1 < argc) {
+                options.duration = parse_double(argv[++arg_index], 0);
+            } else if (!strcmp(arg, "--title") && arg_index + 1 < argc) {
                 options.title = argv[++arg_index];
-            } else if (!strcmp(argv[arg_index], "--season") && arg_index + 1 < argc) {
+            } else if (!strcmp(arg, "--year") && arg_index + 1 < argc) {
+                options.year = parse_number(argv[++arg_index], 0);
+            } else if (!strcmp(arg, "--season") && arg_index + 1 < argc) {
                 options.season = parse_number(argv[++arg_index], 0);
-            } else if (!strcmp(argv[arg_index], "--episode") && arg_index + 1 < argc) {
+            } else if (!strcmp(arg, "--episode") && arg_index + 1 < argc) {
                 options.episode = parse_number(argv[++arg_index], 0);
-            } else if (!strcmp(argv[arg_index], "--imdb") && arg_index + 1 < argc) {
+            } else if (!strcmp(arg, "--imdb") && arg_index + 1 < argc) {
                 options.imdb = argv[++arg_index];
-            } else if (argv[arg_index][0] != '-') {
+            } else if (!strcmp(arg, "--provider") && arg_index + 1 < argc) {
+                if (provider_count < sizeof(providers) / sizeof(providers[0]))
+                    providers[provider_count++] = argv[++arg_index];
+            } else if (arg[0] == '-') {
+                fprintf(stderr, "jumpskipctl: unknown option %s\n", arg);
+                path = NULL;
+                break;
+            } else if (!path) {
+                path = arg;
+            } else {
+                fprintf(stderr, "jumpskipctl: submit accepts one file\n");
+                path = NULL;
                 break;
             }
         }
-        result = command_show(argc - arg_index, argv + arg_index, cache, &options);
+        if (!have_kind || start < 0 || end < 0) {
+            fprintf(stderr, "jumpskipctl: --type, --start and --end are required\n");
+            result = 1;
+        } else if (!path) {
+            fprintf(stderr, "jumpskipctl: submit needs a file\n");
+            result = 1;
+        } else {
+            result = command_submit(1, (char **)&path, cache, &config,
+                                    options, kind, start, end, providers, provider_count, yes);
+        }
+    } else if (strcmp(command, "show") == 0) {
+        fetch_options options;
+        memset(&options, 0, sizeof(options));
+        const char *path = NULL;
+        for (int arg_index = index; arg_index < argc; arg_index++) {
+            const char *arg = argv[arg_index];
+            if (!strcmp(arg, "--json")) {
+                options.json = true;
+            } else if (!strcmp(arg, "--title") && arg_index + 1 < argc) {
+                options.title = argv[++arg_index];
+            } else if (!strcmp(arg, "--year") && arg_index + 1 < argc) {
+                options.year = parse_number(argv[++arg_index], 0);
+            } else if (!strcmp(arg, "--season") && arg_index + 1 < argc) {
+                options.season = parse_number(argv[++arg_index], 0);
+            } else if (!strcmp(arg, "--episode") && arg_index + 1 < argc) {
+                options.episode = parse_number(argv[++arg_index], 0);
+            } else if (!strcmp(arg, "--imdb") && arg_index + 1 < argc) {
+                options.imdb = argv[++arg_index];
+            } else if (!strcmp(arg, "--duration") && arg_index + 1 < argc) {
+                options.duration = parse_double(argv[++arg_index], 0);
+            } else if (arg[0] == '-') {
+                fprintf(stderr, "jumpskipctl: unknown option %s\n", arg);
+                path = NULL;
+                break;
+            } else if (!path) {
+                path = arg;
+            }
+        }
+        if (!path) {
+            usage(stderr);
+            result = 1;
+        } else {
+            result = command_show(1, (char **)&path, cache, &options);
+        }
     } else {
         fprintf(stderr, "jumpskipctl: unknown command %s\n", command);
         usage(stderr);

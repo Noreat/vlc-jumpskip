@@ -8,11 +8,14 @@ TMP=$(mktemp -d)
 CACHE="$TMP/cache"
 LOG="$TMP/requests.log"
 PORT=${PORT:-18080}
+PROVIDER_PORT=${PROVIDER_PORT:-18081}
 MEDIA="/media/Test.Show.S01E02.mkv"
 PID=""
+PROVIDER_PID=""
 
 cleanup() {
     if [ -n "$PID" ]; then kill "$PID" 2>/dev/null || true; fi
+    if [ -n "$PROVIDER_PID" ]; then kill "$PROVIDER_PID" 2>/dev/null || true; fi
     rm -rf "$TMP"
 }
 trap cleanup EXIT INT TERM
@@ -65,5 +68,33 @@ OUT=$("$ROOT/jumpskipd" --url "http://127.0.0.1:$PORT" --cache-dir "$CACHE" \
       --no-fetch --once --interval 0.1 2>&1)
 echo "$OUT" | grep -q "skip intro"
 grep -q "command=seek&val=40" "$LOG"
+
+# Submission: dry run sends nothing, --yes posts to the mock provider and
+# merges the reported segment into the cache.
+cat > "$TMP/config.ini" <<EOF
+[providers]
+introdb_key=test-key
+priority_tv=introdb
+EOF
+SUBMIT_ARGS="--cache-dir $CACHE --config $TMP/config.ini"
+IDENTITY="--imdb tt1234567 --season 1 --episode 2"
+
+OUT=$("$ROOT/jumpskipctl" $SUBMIT_ARGS submit "$MEDIA" $IDENTITY \
+      --type outro --start 1300 --end 1390 --duration 1420 2>&1)
+echo "$OUT" | grep -q "dry-run"
+test ! -s "$TMP/provider.log"
+
+python3 "$ROOT/tests/mock_providers.py" "$PROVIDER_PORT" "$TMP/provider.log" &
+PROVIDER_PID=$!
+sleep 0.5
+
+OUT=$(JUMPSKIP_INTRODB_BASE="http://127.0.0.1:$PROVIDER_PORT" \
+      "$ROOT/jumpskipctl" $SUBMIT_ARGS submit "$MEDIA" $IDENTITY \
+      --type outro --start 1300 --end 1390 --duration 1420 --yes --provider introdb 2>&1)
+echo "$OUT" | grep -q "introdb.*ok"
+grep -q '"segment_type":"outro"' "$TMP/provider.log"
+grep -q '"start_sec":1300.000' "$TMP/provider.log"
+
+"$ROOT/jumpskipctl" $SUBMIT_ARGS show --json "$MEDIA" $IDENTITY | grep -q '"kind":"outro"'
 
 echo "integration test passed"

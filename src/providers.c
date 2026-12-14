@@ -13,6 +13,7 @@
 #include <ctype.h>
 #include <curl/curl.h>
 #include <errno.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -502,6 +503,8 @@ static void normalize_segments(segment_buffer *buffer, double duration,
     buffer->count = kept;
 }
 
+
+
 int js_provider_parse_response(const char *provider, const char *json,
                                size_t length, double duration,
                                js_provider_result *out)
@@ -729,9 +732,9 @@ static int curl_ready(void)
     return 0;
 }
 
-static int http_get(const char *url, const char *header, int timeout,
-                    http_body *body, long *status, char *error,
-                    size_t error_size)
+static int http_request(const char *method, const char *url, const char *header,
+                        const char *payload, int timeout, http_body *body,
+                        long *status, char *error, size_t error_size)
 {
     CURL *curl = curl_easy_init();
     if (!curl) {
@@ -744,6 +747,17 @@ static int http_get(const char *url, const char *header, int timeout,
         snprintf(error, error_size, "out of memory");
         curl_easy_cleanup(curl);
         return -1;
+    }
+    if (payload) {
+        struct curl_slist *extended =
+            curl_slist_append(headers, "Content-Type: application/json");
+        if (!extended) {
+            curl_slist_free_all(headers);
+            snprintf(error, error_size, "out of memory");
+            curl_easy_cleanup(curl);
+            return -1;
+        }
+        headers = extended;
     }
 
     int connect_timeout = timeout < JS_HTTP_CONNECT_TIMEOUT ? timeout
@@ -760,6 +774,13 @@ static int http_get(const char *url, const char *header, int timeout,
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, body);
     if (headers)
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    if (payload) {
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, payload);
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, (long)strlen(payload));
+    } else if (method && strcmp(method, "POST") == 0) {
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, "");
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, 0L);
+    }
 
     CURLcode code = curl_easy_perform(curl);
     if (code == CURLE_OK)
@@ -823,16 +844,32 @@ static long seconds_round(double value)
     return value > 0.0 ? (long)(value + 0.5) : 0;
 }
 
+static const char *provider_base(const char *provider, const char *fallback)
+{
+    const char *env_name = NULL;
+    if (strcmp(provider, "introdb") == 0)
+        env_name = "JUMPSKIP_INTRODB_BASE";
+    else if (strcmp(provider, "theintrodb") == 0)
+        env_name = "JUMPSKIP_THEINTRODB_BASE";
+    else if (strcmp(provider, "skipdb") == 0)
+        env_name = "JUMPSKIP_SKIPDB_BASE";
+    else if (strcmp(provider, "aniskip") == 0)
+        env_name = "JUMPSKIP_ANISKIP_BASE";
+    const char *value = env_name ? getenv(env_name) : NULL;
+    return value && *value ? value : fallback;
+}
+
 static char *provider_url(const char *provider, const js_media *media)
 {
     if (strcmp(provider, "introdb") == 0) {
+        const char *base = provider_base(provider, "https://api.introdb.app");
         if (media->is_tv) {
-            return js_asprintf("https://api.introdb.app/segments?imdb_id=%s"
+            return js_asprintf("%s/segments?imdb_id=%s"
                                "&season=%d&episode=%d",
-                               media->imdb, media->season, media->episode);
+                               base, media->imdb, media->season, media->episode);
         }
-        return js_asprintf("https://api.introdb.app/segments?imdb_id=%s"
-                           "&is_movie=true", media->imdb);
+        return js_asprintf("%s/segments?imdb_id=%s"
+                           "&is_movie=true", base, media->imdb);
     }
 
     if (strcmp(provider, "theintrodb") == 0) {
@@ -849,14 +886,15 @@ static char *provider_url(const char *provider, const js_media *media)
         long duration_ms = media->duration > 0.0
                                ? (long)(media->duration * 1000.0 + 0.5)
                                : 0;
+        const char *base = provider_base(provider, "https://api.theintrodb.org");
         char *url;
         if (media->is_tv) {
-            url = js_asprintf("https://api.theintrodb.org/v4/media?%s"
+            url = js_asprintf("%s/v4/media?%s"
                               "&season=%d&episode=%d&duration_ms=%ld",
-                              id, media->season, media->episode, duration_ms);
+                              base, id, media->season, media->episode, duration_ms);
         } else {
-            url = js_asprintf("https://api.theintrodb.org/v4/media?%s"
-                              "&duration_ms=%ld", id, duration_ms);
+            url = js_asprintf("%s/v4/media?%s"
+                              "&duration_ms=%ld", base, id, duration_ms);
         }
         free(id);
         return url;
@@ -868,19 +906,21 @@ static char *provider_url(const char *provider, const js_media *media)
         if (media->duration > 0.0)
             snprintf(suffix, sizeof suffix, "&duration=%ld",
                      seconds_round(media->duration));
+        const char *base = provider_base(provider, "https://api.skipdb.tv");
         if (media->is_tv) {
-            return js_asprintf("https://api.skipdb.tv/api/segments?imdb_id=%s"
+            return js_asprintf("%s/api/segments?imdb_id=%s"
                                "&season=%d&episode=%d%s",
-                               media->imdb, media->season, media->episode,
+                               base, media->imdb, media->season, media->episode,
                                suffix);
         }
-        return js_asprintf("https://api.skipdb.tv/api/segments?imdb_id=%s%s",
-                           media->imdb, suffix);
+        return js_asprintf("%s/api/segments?imdb_id=%s%s",
+                           base, media->imdb, suffix);
     }
 
-    return js_asprintf("https://api.aniskip.com/v2/skip-times/%ld/%d"
+    const char *base = provider_base(provider, "https://api.aniskip.com");
+    return js_asprintf("%s/v2/skip-times/%ld/%d"
                        "?types=op&types=ed&types=recap&episodeLength=%ld",
-                       media->mal, media->episode,
+                       base, media->mal, media->episode,
                        seconds_round(media->duration));
 }
 
@@ -951,8 +991,8 @@ int js_providers_query(const js_media *media, const char *provider,
     http_body body;
     memset(&body, 0, sizeof body);
     long status = 0;
-    int rc = http_get(url, header, timeout, &body, &status, out->error,
-                      sizeof out->error);
+    int rc = http_request("GET", url, header, NULL, timeout, &body, &status,
+                          out->error, sizeof out->error);
 
     free(url);
     free(header);
@@ -986,5 +1026,355 @@ int js_providers_query(const js_media *media, const char *provider,
     free(body.data);
     out->ok = false;
     snprintf(out->error, sizeof out->error, "HTTP %ld", status);
+    return -1;
+}
+
+/* ------------------------------------------------------------------ */
+/* Submission (reporting timestamps)                                   */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+    char  *data;
+    size_t length;
+    size_t capacity;
+    bool   failed;
+} string_buffer;
+
+static void string_buffer_free(string_buffer *buffer)
+{
+    free(buffer->data);
+    memset(buffer, 0, sizeof *buffer);
+}
+
+static void string_buffer_add(string_buffer *buffer, const char *text)
+{
+    if (buffer->failed)
+        return;
+    size_t length = strlen(text);
+    if (buffer->length + length + 1 > buffer->capacity) {
+        size_t next = buffer->capacity ? buffer->capacity : 128;
+        while (next < buffer->length + length + 1)
+            next *= 2;
+        char *grown = realloc(buffer->data, next);
+        if (!grown) {
+            buffer->failed = true;
+            return;
+        }
+        buffer->data = grown;
+        buffer->capacity = next;
+    }
+    memcpy(buffer->data + buffer->length, text, length + 1);
+    buffer->length += length;
+}
+
+static void string_buffer_addf(string_buffer *buffer, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    va_list copy;
+    va_copy(copy, ap);
+    int needed = vsnprintf(NULL, 0, fmt, copy);
+    va_end(copy);
+    if (needed < 0) {
+        va_end(ap);
+        buffer->failed = true;
+        return;
+    }
+    char *text = malloc((size_t)needed + 1);
+    if (!text) {
+        va_end(ap);
+        buffer->failed = true;
+        return;
+    }
+    vsnprintf(text, (size_t)needed + 1, fmt, ap);
+    va_end(ap);
+    string_buffer_add(buffer, text);
+    free(text);
+}
+
+static bool token_text(const json_document *doc, int idx, char *out, size_t size)
+{
+    if (idx < 0 || idx >= doc->count || !out || size == 0)
+        return false;
+    const jsmntok_t *token = &doc->tokens[idx];
+    if (token->type != JSMN_STRING)
+        return false;
+    size_t length = (size_t)(token->end - token->start);
+    if (length >= size)
+        length = size - 1;
+    memcpy(out, doc->json + token->start, length);
+    out[length] = '\0';
+    return true;
+}
+
+static const char *submission_kind(const char *provider, js_segment_kind kind)
+{
+    if (!provider || strcmp(provider, "aniskip") == 0)
+        return NULL;
+    switch (kind) {
+    case JS_SEG_INTRO:
+        return "intro";
+    case JS_SEG_RECAP:
+        return "recap";
+    case JS_SEG_OUTRO:
+        return strcmp(provider, "theintrodb") == 0 ? "credits" : "outro";
+    case JS_SEG_PREVIEW:
+        return strcmp(provider, "introdb") == 0 ? NULL : "preview";
+    case JS_SEG_POST_CREDITS:
+        return strcmp(provider, "introdb") == 0 ? "post-credits" : NULL;
+    default:
+        return NULL;
+    }
+}
+
+bool js_provider_supports_submission(const char *provider, js_segment_kind kind)
+{
+    return provider_known(provider) && submission_kind(provider, kind) != NULL;
+}
+
+int js_provider_submission_payload(const char *provider, const js_media *media,
+                                   js_segment_kind kind, double start, double end,
+                                   double duration, char **json_out)
+{
+    if (!json_out)
+        return -1;
+    *json_out = NULL;
+    if (!media || !provider_known(provider) || !(end > start) || start < 0.0)
+        return -1;
+    const char *segment = submission_kind(provider, kind);
+    if (!segment)
+        return -1;
+    if (strcmp(provider, "introdb") == 0 && kind == JS_SEG_POST_CREDITS && media->is_tv)
+        return -1;
+
+    long start_ms = (long)(start * 1000.0 + 0.5);
+    long end_ms = (long)(end * 1000.0 + 0.5);
+    long duration_ms = duration > 0.0 ? (long)(duration * 1000.0 + 0.5) : 0;
+    string_buffer sb = {0};
+
+    if (strcmp(provider, "introdb") == 0) {
+        if (!media_has(media->imdb))
+            return -1;
+        string_buffer_add(&sb, "{\"segment_type\":\"");
+        string_buffer_add(&sb, segment);
+        string_buffer_addf(&sb, "\",\"imdb_id\":\"%s\",\"start_sec\":%.3f,\"end_sec\":%.3f"
+                                ",\"is_movie\":%s",
+                           media->imdb, start, end, media->is_tv ? "false" : "true");
+        if (media->is_tv)
+            string_buffer_addf(&sb, ",\"season\":%d,\"episode\":%d", media->season, media->episode);
+        if (media->tmdb > 0)
+            string_buffer_addf(&sb, ",\"tmdb_id\":%ld", media->tmdb);
+        if (media->tvdb > 0)
+            string_buffer_addf(&sb, ",\"tvdb_id\":%ld", media->tvdb);
+        string_buffer_add(&sb, "}");
+    } else if (strcmp(provider, "theintrodb") == 0) {
+        if (!media_has(media->imdb) && media->tmdb <= 0 && media->tvdb <= 0)
+            return -1;
+        if (media->is_tv && (media->season <= 0 || media->episode <= 0))
+            return -1;
+        string_buffer_addf(&sb, "{\"type\":\"%s\",\"segment\":\"%s\""
+                                ",\"start_sec\":%.3f,\"end_sec\":%.3f",
+                           media->is_tv ? "tv" : "movie", segment, start, end);
+        if (media->tvdb > 0) {
+            string_buffer_addf(&sb, ",\"tvdb_id\":%ld", media->tvdb);
+            if (media_has(media->imdb))
+                string_buffer_addf(&sb, ",\"imdb_id\":\"%s\"", media->imdb);
+        } else if (media->tmdb > 0) {
+            string_buffer_addf(&sb, ",\"tmdb_id\":%ld", media->tmdb);
+            if (media_has(media->imdb))
+                string_buffer_addf(&sb, ",\"imdb_id\":\"%s\"", media->imdb);
+        } else {
+            string_buffer_addf(&sb, ",\"imdb_id\":\"%s\"", media->imdb);
+        }
+        if (media->is_tv)
+            string_buffer_addf(&sb, ",\"season\":%d,\"episode\":%d", media->season, media->episode);
+        if (duration_ms >= 300000 && duration_ms <= 21600000)
+            string_buffer_addf(&sb, ",\"video_duration_ms\":%ld", duration_ms);
+        string_buffer_add(&sb, "}");
+    } else if (strcmp(provider, "skipdb") == 0) {
+        if (!media_has(media->imdb))
+            return -1;
+        string_buffer_addf(&sb, "{\"imdb_id\":\"%s\",\"segment_type\":\"%s\""
+                                ",\"start_ms\":%ld,\"end_ms\":%ld",
+                           media->imdb, segment, start_ms, end_ms);
+        if (duration_ms > 0)
+            string_buffer_addf(&sb, ",\"duration_ms\":%ld", duration_ms);
+        if (media->is_tv)
+            string_buffer_addf(&sb, ",\"season\":%d,\"episode\":%d", media->season, media->episode);
+        string_buffer_add(&sb, "}");
+    } else {
+        return -1;
+    }
+
+    if (sb.failed) {
+        string_buffer_free(&sb);
+        return -1;
+    }
+    *json_out = sb.data;
+    return 0;
+}
+
+static bool submission_accepted(const char *json, size_t length, char *detail,
+                                size_t detail_size)
+{
+    if (!json || length == 0)
+        return true;
+    json_document doc;
+    if (json_document_init(&doc, json, length) != 0)
+        return true;
+    bool accepted = true;
+    int error_index = find_field_index(&doc, 0, "error");
+    if (error_index >= 0) {
+        accepted = false;
+        token_text(&doc, error_index, detail, detail_size);
+    }
+    int ok_index = find_field_index(&doc, 0, "ok");
+    if (ok_index >= 0) {
+        bool value = true;
+        if (token_bool(&doc, ok_index, &value) && !value)
+            accepted = false;
+    }
+    int success_index = find_field_index(&doc, 0, "success");
+    if (success_index >= 0) {
+        bool value = true;
+        if (token_bool(&doc, success_index, &value) && !value)
+            accepted = false;
+    }
+    if (!accepted && detail[0] == '\0') {
+        int message_index = find_field_index(&doc, 0, "message");
+        if (message_index >= 0)
+            token_text(&doc, message_index, detail, detail_size);
+        if (detail[0] == '\0')
+            snprintf(detail, detail_size, "provider rejected the submission");
+    }
+    json_document_free(&doc);
+    return accepted;
+}
+
+int js_providers_submit(const js_media *media, js_segment_kind kind, double start,
+                        double end, const js_provider_config *config,
+                        const char *provider, js_submit_result *out)
+{
+    if (!out)
+        return -1;
+    memset(out, 0, sizeof *out);
+
+    if (!provider_known(provider)) {
+        snprintf(out->message, sizeof out->message, "unknown provider");
+        return -1;
+    }
+    const char *key = NULL;
+    if (config) {
+        if (strcmp(provider, "introdb") == 0)
+            key = config->introdb_key;
+        else if (strcmp(provider, "theintrodb") == 0)
+            key = config->theintrodb_key;
+        else if (strcmp(provider, "skipdb") == 0)
+            key = config->skipdb_key;
+    }
+    if (!key || !*key) {
+        snprintf(out->message, sizeof out->message, "no API key configured");
+        return -1;
+    }
+    if (!js_provider_supports_submission(provider, kind)) {
+        snprintf(out->message, sizeof out->message, "segment type not supported");
+        return -1;
+    }
+    char *payload = NULL;
+    if (js_provider_submission_payload(provider, media, kind, start, end,
+                                       media ? media->duration : 0.0, &payload) != 0) {
+        snprintf(out->message, sizeof out->message,
+                 "missing media data for this provider");
+        return -1;
+    }
+    if (curl_ready() != 0) {
+        free(payload);
+        snprintf(out->message, sizeof out->message, "curl init failed");
+        return -1;
+    }
+
+    const char *base;
+    const char *path;
+    if (strcmp(provider, "introdb") == 0) {
+        base = provider_base(provider, "https://api.introdb.app");
+        path = "/submit";
+    } else if (strcmp(provider, "theintrodb") == 0) {
+        base = provider_base(provider, "https://api.theintrodb.org");
+        path = "/v4/submit";
+    } else {
+        base = provider_base(provider, "https://api.skipdb.tv");
+        path = "/api/segments";
+    }
+    char *url = js_asprintf("%s%s", base, path);
+    char *header = provider_auth_header(provider, config);
+    if (!url || !header) {
+        free(payload);
+        free(url);
+        free(header);
+        snprintf(out->message, sizeof out->message, "out of memory");
+        return -1;
+    }
+
+    int timeout = config && config->timeout_sec > 0 ? config->timeout_sec
+                                                    : JS_HTTP_DEFAULT_TIMEOUT;
+    http_body body;
+    memset(&body, 0, sizeof body);
+    long status = 0;
+    char error[128] = "";
+    int rc = http_request("POST", url, header, payload, timeout, &body, &status,
+                          error, sizeof error);
+    free(url);
+    free(header);
+    free(payload);
+
+    if (rc != 0) {
+        snprintf(out->message, sizeof out->message, "%s", error);
+        free(body.data);
+        return -1;
+    }
+    out->http_status = status;
+
+    if (status == 409) {
+        out->ok = true;
+        snprintf(out->message, sizeof out->message, "already submitted (HTTP 409)");
+        free(body.data);
+        return 0;
+    }
+    if (status >= 200 && status < 300) {
+        char detail[160] = "";
+        bool accepted = submission_accepted(body.data, body.length, detail, sizeof detail);
+        free(body.data);
+        if (!accepted) {
+            out->ok = false;
+            snprintf(out->message, sizeof out->message, "%s", detail);
+            return -1;
+        }
+        out->ok = true;
+        snprintf(out->message, sizeof out->message, "accepted (HTTP %ld)", status);
+        return 0;
+    }
+
+    char detail[160] = "";
+    if (body.data && body.length) {
+        json_document doc;
+        if (json_document_init(&doc, body.data, body.length) == 0) {
+            int index = find_field_index(&doc, 0, "error");
+            if (index < 0)
+                index = find_field_index(&doc, 0, "message");
+            if (index >= 0)
+                token_text(&doc, index, detail, sizeof detail);
+            json_document_free(&doc);
+        }
+    }
+    free(body.data);
+    out->ok = false;
+    if (status == 401 || status == 403)
+        snprintf(out->message, sizeof out->message, "invalid API key (HTTP %ld)", status);
+    else if (status == 429)
+        snprintf(out->message, sizeof out->message, "rate limited (HTTP 429)");
+    else if (detail[0] != '\0')
+        snprintf(out->message, sizeof out->message, "HTTP %ld: %s", status, detail);
+    else
+        snprintf(out->message, sizeof out->message, "HTTP %ld", status);
     return -1;
 }
