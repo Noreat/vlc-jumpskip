@@ -47,8 +47,11 @@ build/tests/%: tests/%.c $(LIB_OBJ)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(CPPFLAGS) $(CURL_CFLAGS) -o $@ $< $(LIB_OBJ) $(CURL_LIBS)
 
+LUA ?= lua5.4
+
 test: $(TEST_BIN)
 	@set -e; for test in $(TEST_BIN); do echo "== $$test"; $$test; done
+	@if command -v $(LUA) >/dev/null 2>&1; then echo "== tests/test_vlc_extension.lua"; $(LUA) tests/test_vlc_extension.lua; fi
 
 integration: jumpskipctl jumpskipd
 	sh tests/integration.sh

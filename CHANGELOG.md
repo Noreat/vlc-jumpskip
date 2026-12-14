@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.1] - 2026-12-14
+
+### Fixed
+
+- VLC extension works in VLC 3.x again: the extension used the VLC 4
+  `vlc.player` namespace, so "Aktuelle Datei laden" silently failed and the
+  playlist appeared empty. It now uses `vlc.input`/`vlc.object`/`vlc.var`
+  with fallbacks to `vlc.player` for VLC 4.
+- Playlist enumeration flattens nested trees, de-duplicates entries and falls
+  back to the current item when VLC returns no normal playlist.
+- Guard against builds without `io.popen`.
+
+### Added
+
+- Mock-VLC Lua test (`tests/test_vlc_extension.lua`) covering item detection,
+  playlist flattening, CLI commands and seeking through `vlc.var`.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added

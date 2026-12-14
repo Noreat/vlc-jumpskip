@@ -79,11 +79,14 @@ local function quote(value)
 end
 
 local function run(args)
+    if type(io.popen) ~= "function" then
+        return "io.popen is not available in this VLC build", false
+    end
     local command = quote(state.binary) .. " " .. args .. " 2>&1"
     vlc.msg.info("jumpskip: running " .. command)
     local handle = io.popen(command)
     if not handle then
-        return "", false
+        return "could not start jumpskipctl (check the path)", false
     end
     local output = handle:read("*a") or ""
     local ok = handle:close()
@@ -120,24 +123,98 @@ local function osd(text)
     end
 end
 
+-- VLC 3.x exposes vlc.input / vlc.var; vlc.player only exists in VLC 4.x.
+local function call_first(candidates)
+    for _, candidate in ipairs(candidates) do
+        local namespace, method = candidate[1], candidate[2]
+        local target = vlc[namespace]
+        if target and type(target[method]) == "function" then
+            local ok, value = pcall(target[method], target)
+            if ok and value ~= nil then
+                return value
+            end
+        end
+    end
+    return nil
+end
+
+local function current_item()
+    return call_first({
+        {"player", "item"},
+        {"input", "item"},
+        {"playlist", "current_item"},
+    })
+end
+
 local function current_uri()
-    local item = vlc.player.item()
+    local item = current_item()
     if not item then
         return nil
     end
-    return item:uri() or item:name()
+    local ok, uri = pcall(function() return item:uri() or item:name() end)
+    if ok and uri and uri ~= "" then
+        return uri
+    end
+    return nil
 end
 
 local function current_duration()
-    local item = vlc.player.item()
+    local item = current_item()
     if not item then
         return 0
     end
-    local duration = item:duration()
-    if not duration or duration < 0 then
+    local ok, duration = pcall(function() return item:duration() end)
+    if not ok or not duration or duration < 0 then
         return 0
     end
     return duration
+end
+
+local function input_object()
+    if vlc.object and type(vlc.object.input) == "function" then
+        local ok, object = pcall(vlc.object.input)
+        if ok then
+            return object
+        end
+    end
+    return nil
+end
+
+local function get_time_us()
+    local player_time = call_first({{"player", "get_time"}})
+    if type(player_time) == "number" then
+        return player_time
+    end
+    local object = input_object()
+    if object and vlc.var then
+        local ok, value = pcall(vlc.var.get, object, "time")
+        if ok and type(value) == "number" then
+            return value
+        end
+    end
+    return 0
+end
+
+local function seek_us(target)
+    if vlc.player and type(vlc.player.seek_by_time_absolute) == "function" then
+        local ok = pcall(vlc.player.seek_by_time_absolute, target)
+        if ok then
+            return true
+        end
+    end
+    local object = input_object()
+    if object and vlc.var then
+        local ok = pcall(vlc.var.set, object, "time", target)
+        if ok then
+            return true
+        end
+        local duration = current_duration()
+        if duration > 0 then
+            pcall(vlc.var.set, object, "position", target / (duration * 1000000))
+            return true
+        end
+    end
+    return false
 end
 
 local function parse_segments(json)
@@ -168,16 +245,52 @@ local function load_current()
     state.dlg:update()
 end
 
-local function playlist_entries()
-    local entries = {}
-    local ok, playlist = pcall(vlc.playlist.get, "normal", false)
-    if not ok or type(playlist) ~= "table" then
-        return entries
+local function collect_playlist(node, out, depth)
+    if type(node) ~= "table" or depth > 8 then
+        return
     end
-    for _, item in ipairs(playlist) do
-        local path = item.path
-        if path and path ~= "" then
-            entries[#entries + 1] = path
+    if type(node.path) == "string" and node.path ~= "" then
+        out[#out + 1] = node.path
+        return
+    end
+    if type(node.children) == "table" then
+        for _, child in ipairs(node.children) do
+            collect_playlist(child, out, depth + 1)
+        end
+        return
+    end
+    for _, child in ipairs(node) do
+        collect_playlist(child, out, depth + 1)
+    end
+end
+
+local function playlist_entries()
+    local entries, seen = {}, {}
+    local builders = {
+        function() return vlc.playlist.get("normal", false) end,
+        function() return vlc.playlist.get("playlist", false) end,
+        function() return vlc.playlist.get() end,
+    }
+    for _, builder in ipairs(builders) do
+        local ok, playlist = pcall(builder)
+        if ok and type(playlist) == "table" then
+            local collected = {}
+            collect_playlist(playlist, collected, 0)
+            for _, path in ipairs(collected) do
+                if not seen[path] then
+                    seen[path] = true
+                    entries[#entries + 1] = path
+                end
+            end
+        end
+        if #entries > 0 then
+            break
+        end
+    end
+    if #entries == 0 then
+        local uri = current_uri()
+        if uri then
+            entries[1] = uri
         end
     end
     return entries
@@ -224,7 +337,7 @@ local function show_segments()
         return
     end
     local segments = parse_segments(output)
-    local position = (vlc.player.get_time() or 0) / 1000000
+    local position = get_time_us() / 1000000
     local parts = {}
     for _, segment in ipairs(segments) do
         local marker = (position >= segment.start and position < segment["end"]) and "▶ " or "  "
@@ -249,7 +362,7 @@ local function skip_current()
         set_status("Nicht im Cache – bitte zuerst laden")
         return
     end
-    local position = (vlc.player.get_time() or 0) / 1000000
+    local position = get_time_us() / 1000000
     local best = nil
     for _, segment in ipairs(parse_segments(output)) do
         if position >= segment.start - 1.0 and position < segment["end"] then
@@ -260,7 +373,7 @@ local function skip_current()
         set_status("Kein aktives Segment an dieser Position")
         return
     end
-    vlc.player.seek_by_time_absolute(math.floor(best["end"] * 1000000))
+    seek_us(math.floor(best["end"] * 1000000))
     osd(string.format("%s übersprungen (%.0f → %.0f)", best.kind, position, best["end"]))
     set_status(string.format("%s übersprungen", best.kind))
 end
@@ -300,13 +413,13 @@ local function update_report_range()
 end
 
 local function capture_start()
-    state.report_start = (vlc.player.get_time() or 0) / 1000000
+    state.report_start = get_time_us() / 1000000
     update_report_range()
     set_status(string.format("Start auf %.1f s gesetzt", state.report_start))
 end
 
 local function capture_end()
-    state.report_end = (vlc.player.get_time() or 0) / 1000000
+    state.report_end = get_time_us() / 1000000
     update_report_range()
     set_status(string.format("Ende auf %.1f s gesetzt", state.report_end))
 end
@@ -354,7 +467,7 @@ end
 function descriptor()
     return {
         title = "JumpSkip",
-        version = "0.2.0",
+        version = "0.2.1",
         author = "Noreat",
         url = "https://github.com/Noreat/vlc-jumpskip",
         shortdesc = "Intro/Outro-Segmente aus dem Offline-Cache",

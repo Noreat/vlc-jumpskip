@@ -192,7 +192,8 @@ preferred.
 
 ## Tests
 
-`make test` runs the unit tests (media parsing, segment matching, cache,
+`make test` runs the unit tests (including a mock-VLC Lua test for the
+extension) (media parsing, segment matching, cache,
 config, provider response parsing) without touching the network.
 `make integration` builds both binaries and runs `jumpskipd` against a mock VLC
 HTTP server, asserting that a cached intro is skipped at the right position.
