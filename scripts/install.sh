@@ -1,8 +1,33 @@
 #!/bin/sh
 # Installs jumpskipctl/jumpskipd and the VLC Lua extension for the current user.
+#
+# Local checkout:   ./scripts/install.sh
+# One-liner:        curl -fsSL https://raw.githubusercontent.com/Noreat/vlc-jumpskip/main/scripts/install.sh | sh
 set -eu
 
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
+REPO_OWNER=${JUMPSKIP_REPO_OWNER:-Noreat}
+REPO_NAME=${JUMPSKIP_REPO_NAME:-vlc-jumpskip}
+TARBALL=${JUMPSKIP_TARBALL:-https://github.com/$REPO_OWNER/$REPO_NAME/archive/refs/heads/main.tar.gz}
+
+SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd || true)
+WORK_DIR=""
+if [ -n "$SELF_DIR" ] && [ -f "$SELF_DIR/../vlc/lua/extensions/jumpskip.lua" ]; then
+    ROOT=$(cd "$SELF_DIR/.." && pwd)
+else
+    WORK_DIR=$(mktemp -d)
+    trap 'rm -rf "$WORK_DIR"' EXIT INT TERM
+    echo "downloading $REPO_NAME ..."
+    if ! curl -fsSL "$TARBALL" | tar -xz -C "$WORK_DIR"; then
+        echo "download failed: $TARBALL" >&2
+        exit 1
+    fi
+    ROOT=$(find "$WORK_DIR" -maxdepth 1 -type d -name "$REPO_NAME-*" | head -n 1)
+    if [ -z "$ROOT" ] || [ ! -f "$ROOT/vlc/lua/extensions/jumpskip.lua" ]; then
+        echo "downloaded archive is incomplete" >&2
+        exit 1
+    fi
+fi
+
 PREFIX=${PREFIX:-$HOME/.local}
 BIN_DIR=$PREFIX/bin
 ARCH=$(uname -m)

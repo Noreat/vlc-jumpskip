@@ -21,6 +21,18 @@ VLC does not expose a plugin API for timeline decorations or player-level
 hotkeys. The working paths are a daemon driving VLC's HTTP interface and a Lua
 extension for menu/OSD; see `docs/VLC-INTEGRATION.md`.
 
+## Install
+
+One command for Linux and macOS (installs `jumpskipctl`, `jumpskipd`, the VLC
+extension and a config template under `~/.local` / `~/.config`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Noreat/vlc-jumpskip/main/scripts/install.sh | sh
+```
+
+From a checkout use `./scripts/install.sh`. See [Installation details](#installation-details)
+for manual paths, Windows and custom prefixes.
+
 ## Requirements
 
 - C99 compiler, `make`, `pkg-config`
@@ -34,6 +46,23 @@ make daemon     # builds ./jumpskipd
 make test       # unit tests (no network access)
 make integration # CLI + daemon against a mock VLC HTTP interface
 ```
+
+## Installation details
+
+`scripts/install.sh` honors `PREFIX` (default `$HOME/.local`) and the usual
+`XDG_*` variables. It uses the prebuilt `dist/linux-<arch>` binaries when they
+match the platform and builds from source otherwise (requires the build
+dependencies above).
+
+Manual installation:
+
+| File | Linux | macOS | Windows |
+|---|---|---|---|
+| `jumpskipctl`, `jumpskipd` | `~/.local/bin` | `~/.local/bin` | build yourself |
+| `jumpskip.lua` | `~/.local/share/vlc/lua/extensions/` | `~/Library/Application Support/org.videolan.vlc/lua/extensions/` | `%APPDATA%\vlc\lua\extensions\` |
+| `config.ini` | `~/.config/vlc-jumpskip/` | `~/.config/vlc-jumpskip/` | `%APPDATA%\vlc-jumpskip\` |
+
+Restart VLC afterwards and open `Ansicht -> Erweiterungen -> JumpSkip`.
 
 ## Usage
 
