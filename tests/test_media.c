@@ -196,6 +196,48 @@ int main(void)
     ASSERT_INT(js_identify_path("", NULL, &media), -1);
     ASSERT_NULL(media.title);
 
+    /* 11. VLC file:// URIs are percent-decoded before parsing. */
+    ASSERT_INT(js_identify_path("file:///media/Meine%20Serie.S01E02.1080p.WEB.mkv",
+                                NULL, &media), 0);
+    ASSERT_STR(media.title, "Meine Serie");
+    ASSERT_INT(media.season, 1);
+    ASSERT_INT(media.episode, 2);
+    ASSERT(media.is_tv);
+    js_media_free(&media);
+
+    ASSERT_INT(js_identify_path("file://localhost/media/Show%20-%20S01E02.mkv",
+                                NULL, &media), 0);
+    ASSERT_STR(media.title, "Show");
+    ASSERT_INT(media.season, 1);
+    ASSERT_INT(media.episode, 2);
+    js_media_free(&media);
+
+    ASSERT_INT(js_identify_path("file:///media/Der%20Berg.%282019%29.mkv",
+                                NULL, &media), 0);
+    ASSERT_STR(media.title, "Der Berg");
+    ASSERT_INT(media.year, 2019);
+    ASSERT(!media.is_tv);
+    js_media_free(&media);
+
+    /* 12. German season/episode wording ("Staffel"/"Folge"). */
+    ASSERT_INT(js_identify_path("file:///media/Serienname.Staffel.1.Folge.2.mkv",
+                                NULL, &media), 0);
+    ASSERT_STR(media.title, "Serienname");
+    ASSERT_INT(media.season, 1);
+    ASSERT_INT(media.episode, 2);
+    ASSERT(media.is_tv);
+    js_media_free(&media);
+
+    ASSERT_INT(js_identify_path("/media/Serienname.Staffel.2/Folge%203.mkv",
+                                NULL, &media), 0);
+    ASSERT_INT(media.season, 2);
+    js_media_free(&media);
+
+    /* 13. Plain local paths keep literal percent sequences. */
+    ASSERT_INT(js_identify_path("/media/Foo%20Bar.S01E02.mkv", NULL, &media), 0);
+    ASSERT_STR(media.title, "Foo%20Bar");
+    js_media_free(&media);
+
     printf("test_media: ok\n");
     return 0;
 }

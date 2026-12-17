@@ -162,6 +162,17 @@ int js_title_score(const char *query, const char *name,
     return score;
 }
 
+static int title_hex_value(char c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
+    return -1;
+}
+
 char *js_title_clean(const char *title)
 {
     if (!title)
@@ -169,6 +180,25 @@ char *js_title_clean(const char *title)
     char *work = js_strdup(title);
     if (!work)
         return NULL;
+
+    /* Decode leftover percent escapes ("Meine%20Serie") from URIs or old data. */
+    {
+        char *read = work;
+        char *write = work;
+        while (*read) {
+            if (*read == '%' && read[1] && read[2]) {
+                int hi = title_hex_value(read[1]);
+                int lo = title_hex_value(read[2]);
+                if (hi >= 0 && lo >= 0) {
+                    *write++ = (char)((hi << 4) | lo);
+                    read += 3;
+                    continue;
+                }
+            }
+            *write++ = *read++;
+        }
+        *write = '\0';
+    }
 
     /* Drop bracketed noise: [Group], {edition} */
     for (char *p = work; *p; p++) {

@@ -373,7 +373,70 @@ void js_media_free(js_media *media)
     memset(media, 0, sizeof(*media));
 }
 
-int js_identify_path(const char *path, const char *display_title, js_media *out)
+static int media_hex_value(char c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
+    return -1;
+}
+
+static bool media_starts_with_ci(const char *text, const char *prefix)
+{
+    size_t i;
+
+    if (!text || !prefix)
+        return false;
+    for (i = 0; prefix[i]; i++) {
+        if (text[i] == '\0' || media_lower(text[i]) != media_lower(prefix[i]))
+            return false;
+    }
+    return true;
+}
+
+/*
+ * VLC passes input URIs ("file:///media/My%20Show.S01E02.mkv"), not plain
+ * paths. Decode the percent escapes so the parser sees the real file name.
+ * Returns NULL for anything that is not a file:// URI.
+ */
+static char *media_file_uri_path(const char *path)
+{
+    const char *rest;
+    char *out;
+    size_t length = 0;
+
+    if (!media_starts_with_ci(path, "file://"))
+        return NULL;
+    rest = path + 7;
+    if (media_starts_with_ci(rest, "localhost/"))
+        rest += 9; /* keep the leading slash */
+    out = malloc(strlen(rest) + 1);
+    if (!out)
+        return NULL;
+    for (const char *p = rest; *p; p++) {
+        if (*p == '%' && p[1] && p[2]) {
+            int hi = media_hex_value(p[1]);
+            int lo = media_hex_value(p[2]);
+            if (hi >= 0 && lo >= 0) {
+                out[length++] = (char)((hi << 4) | lo);
+                p += 2;
+                continue;
+            }
+        }
+        out[length++] = *p;
+    }
+    out[length] = '\0';
+    /* "/C:/..." -> "C:/..." for Windows URIs. */
+    if (out[0] == '/' && out[1] != '\0' && out[2] == ':' &&
+        ((out[1] >= 'A' && out[1] <= 'Z') || (out[1] >= 'a' && out[1] <= 'z')))
+        memmove(out, out + 1, strlen(out));
+    return out;
+}
+
+static int identify_local_path(const char *path, const char *display_title, js_media *out)
 {
     static const char *const extensions[] = {
         "mkv", "mp4", "avi", "m4v", "ts", "webm", "mov",
@@ -470,14 +533,16 @@ int js_identify_path(const char *path, const char *display_title, js_media *out)
         size_t word_end = 0;
         int word_value = 0;
 
-        if (media_find_word_number(stem, stem_length, "season", &word_start, &word_end, &word_value)) {
+        if (media_find_word_number(stem, stem_length, "season", &word_start, &word_end, &word_value) ||
+            media_find_word_number(stem, stem_length, "staffel", &word_start, &word_end, &word_value)) {
             season = word_value;
             is_tv = true;
             cut = word_start;
             cut_end = word_end;
             cut_set = true;
         }
-        if (media_find_word_number(stem, stem_length, "episode", &word_start, &word_end, &word_value)) {
+        if (media_find_word_number(stem, stem_length, "episode", &word_start, &word_end, &word_value) ||
+            media_find_word_number(stem, stem_length, "folge", &word_start, &word_end, &word_value)) {
             episode = word_value;
             is_tv = true;
             if (!cut_set || word_start < cut) {
@@ -496,12 +561,14 @@ int js_identify_path(const char *path, const char *display_title, js_media *out)
         int word_value = 0;
 
         if (season == 0 &&
-            media_find_word_number(dirs, dir_length, "season", &word_start, &word_end, &word_value)) {
+            (media_find_word_number(dirs, dir_length, "season", &word_start, &word_end, &word_value) ||
+             media_find_word_number(dirs, dir_length, "staffel", &word_start, &word_end, &word_value))) {
             season = word_value;
             is_tv = true;
         }
         if (episode == 0 &&
-            media_find_word_number(dirs, dir_length, "episode", &word_start, &word_end, &word_value)) {
+            (media_find_word_number(dirs, dir_length, "episode", &word_start, &word_end, &word_value) ||
+             media_find_word_number(dirs, dir_length, "folge", &word_start, &word_end, &word_value))) {
             episode = word_value;
             is_tv = true;
         }
@@ -612,6 +679,15 @@ int js_identify_path(const char *path, const char *display_title, js_media *out)
         return -1;
     }
     return 0;
+}
+
+int js_identify_path(const char *path, const char *display_title, js_media *out)
+{
+    char *decoded = media_file_uri_path(path);
+    int rc = identify_local_path(decoded ? decoded : path, display_title, out);
+
+    free(decoded);
+    return rc;
 }
 
 /* ------------------------------------------------------------------ */

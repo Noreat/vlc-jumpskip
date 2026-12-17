@@ -28,6 +28,8 @@ int main(void)
     ASSERT(expect_clean("The.Expanse.2015.1080p.WEB-DL.x265-GROUP", "The Expanse"));
     ASSERT(expect_clean("Dune.Part.Two.2024.2160p.UHD.BluRay.x265", "Dune Part Two"));
     ASSERT(expect_clean("Show Name S01E02 1080p", "Show Name S01E02"));
+    ASSERT(expect_clean("Meine%20Serie.S01E02.1080p", "Meine Serie S01E02"));
+    ASSERT(expect_clean("Tatort%20M%C3%BCnster", "Tatort Münster"));
     ASSERT(expect_clean("Movie (2019)", "Movie"));
     ASSERT(expect_clean("[Group] Movie Name [1080p]", "Movie Name"));
     ASSERT(expect_clean("Blade.Runner.2049.2017", "Blade Runner 2049"));

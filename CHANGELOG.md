@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.2] - 2026-12-17
+
+### Fixed
+
+- `file://` URIs are percent-decoded before media identification, so paths like
+  `My%20Show.S01E02.mkv` resolve to the real title instead of an encoded file
+  name. German `Staffel`/`Folge` markers are recognised as season/episode.
+- `js_title_clean` decodes leftover percent escapes, so resolution and
+  submissions only ever use the cleaned series/movie name.
+
 ## [0.4.1] - 2026-12-14
 
 ### Fixed
